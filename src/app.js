@@ -35,7 +35,7 @@ export function makeApp(db, mailer, { sms = false } = {}) {
     const name = studio(), theme = L.settings().theme;
     res.type('application/manifest+json').send(JSON.stringify({
       name, short_name: name.slice(0, 12), start_url: '/', display: 'standalone', lang: 'pt-PT',
-      background_color: '#ffffff', theme_color: '#ffffff',
+      background_color: '#f2f5f1', theme_color: '#f2f5f1',
       icons: [192, 512].map((n) => ({ src: `/icon-${theme}-${n}.png`, sizes: `${n}x${n}`, type: 'image/png' })),
     }));
   });
@@ -209,7 +209,10 @@ export function makeApp(db, mailer, { sms = false } = {}) {
     const open = L.all(`SELECT * FROM (SELECT c.*, u.name instructor, ${TAKEN}, ${MINE} FROM classes c JOIN users u ON u.id=c.instructor_id
       WHERE c.cancelled=0 AND c.starts>?) WHERE mine IS NULL AND taken<capacity ORDER BY starts LIMIT 4`, id, t);
     const passes = L.passes('p.user_id=?', id);
-    res.page('Início', V.homePage({ user: req.user, next, open, rhythm: R.rhythm(req.user), offer: R.offer(req.user, passes), s: L.settings(), passes: passes.filter((p) => ['ativo', 'gasto'].includes(p.state)) }));
+    // Os serviços que têm aulas marcadas daqui para a frente.
+    const kinds = L.all(`SELECT modality, group_concat(DISTINCT format) formats FROM classes WHERE cancelled=0 AND starts>? GROUP BY modality ORDER BY modality`, t)
+      .map((k) => [k.modality, k.formats.includes(',') ? 'Em grupo ou individual' : k.formats === 'grupo' ? 'Em grupo' : 'Individual']);
+    res.page('Início', V.homePage({ user: req.user, next, open, rhythm: R.rhythm(req.user), offer: R.offer(req.user, passes), s: L.settings(), kinds, passes: passes.filter((p) => ['ativo', 'gasto'].includes(p.state)) }));
   });
 
   app.post('/objetivo', student, (req, res) => attempt(res, '/horario', () => { R.setGoal(req.user.id, req.body.objetivo); return 'Objetivo guardado.'; }));

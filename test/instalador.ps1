@@ -133,6 +133,7 @@ AbrirInstalador
 Esperar 'Instalar a app de marcações' | Out-Null
 Fotografar '1-boas-vindas'
 Carregar 'Seguinte'
+Escrever 'Nome do estúdio' ''
 Carregar 'Seguinte'
 Verificar 'pede o nome antes de avançar' { Esperar 'Escreve o nome do estúdio.' }
 Escrever 'Nome do estúdio' "Estúdio d'Ação"
@@ -246,6 +247,8 @@ Verificar 'limpeza das cópias com mais de 90 dias' {
 
 Write-Host '##### ATUALIZAR'
 $antes = (ProcessoDaApp).ProcessId
+# Como estava uma instalação até à versão 6, ainda sem o nome novo.
+[IO.File]::WriteAllLines("$base\.env", [string[]]@(Get-Content "$base\.env" -Encoding UTF8 | Where-Object { $_ -notmatch '^MARCA=' }))
 AbrirInstalador
 Esperar 'Atualizar a app de marcações' | Out-Null
 Fotografar '10-atualizar'
@@ -254,12 +257,14 @@ Esperar 'Pronto' 'Text' 400 | Out-Null
 Fotografar '11-atualizada'
 Concluir
 $script:respostas = New-Object Collections.Queue   # daqui para a frente, atualizar não pode perguntar nada
-Verificar 'atualizou sem perguntas e manteve os dados' { (Entrar) -and (Pagina) -match 'Estúdio Novo' -and (ProcessoDaApp).ProcessId -ne $antes -and -not (Test-Path "$base\app.velho") }
+Verificar 'atualizou sem perguntas e manteve os dados' { (Entrar) -and (Pagina) -match 'alt="Leve"' -and (ProcessoDaApp).ProcessId -ne $antes -and -not (Test-Path "$base\app.velho") }
 Menu '4', 'nao'
 Verificar 'desligou a cópia externa' { -not (Get-ScheduledTask -TaskName 'EstudioApp - Copias' -ErrorAction SilentlyContinue) }
 
+Menu '1', 'Estúdio Novo'
 Disable-ScheduledTask -TaskName 'EstudioApp - Atualizar' | Out-Null
 Principal
+Verificar 'o nome novo só entra uma vez' { (Pagina) -match 'Estúdio Novo' }
 Verificar 'as atualizações desligadas continuam desligadas depois do INSTALAR' { -not (Get-ScheduledTask -TaskName 'EstudioApp - Atualizar').Settings.Enabled -and -not (Get-Content "$base\atualizacao.json" -Raw | ConvertFrom-Json).automatica }
 Enable-ScheduledTask -TaskName 'EstudioApp - Atualizar' | Out-Null
 

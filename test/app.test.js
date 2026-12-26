@@ -159,7 +159,7 @@ test('uma base de dados da primeira versão é atualizada sem perder nada', () =
   openDb(file).close();
   const db = openDb(file), L = makeLogic(db, () => {});
   assert.equal(L.settings().cancelHours, 6);
-  assert.equal(L.settings().theme, 'floresta');
+  assert.equal(L.settings().theme, 'leve');
   assert.deepEqual({ ...L.one('SELECT u.name, u.reminders, u.deleted, c.title, b.reminded FROM bookings b JOIN users u ON u.id=b.user_id JOIN classes c ON c.id=b.class_id') }, { name: 'Ana', reminders: 1, deleted: 0, title: '', reminded: 0 });
   db.close();
 });

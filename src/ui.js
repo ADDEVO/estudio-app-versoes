@@ -19,9 +19,6 @@ const PATHS = {
   repetir: '<path d="M5 11a7 7 0 0 1 12-4.500L19 8.500M19 4.500v4h-4M19 13a7 7 0 0 1-12 4.500L5 15.500M5 19.500v-4h4"/>',
   criar: '<circle cx="12" cy="12" r="8.500"/><path d="M12 8v8M8 12h8"/>',
   definicoes: '<path d="M4 7.500h9M17 7.500h3M4 16.500h3M11 16.500h9"/><circle cx="15" cy="7.500" r="2"/><circle cx="9" cy="16.500" r="2"/>',
-  // Pilates: o anel ("magic circle") com as duas pegas
-  pilates: '<circle cx="12" cy="12" r="7"/><rect x="2.500" y="9.200" width="3.600" height="5.600" rx="1.500" fill="currentColor"/><rect x="17.900" y="9.200" width="3.600" height="5.600" rx="1.500" fill="currentColor"/>',
-  pt: '<path d="M8 12h8M5.500 7.500v9M8 6v12M16 6v12M18.500 7.500v9M3.500 10.500v3M20.500 10.500v3"/>',
   esquerda: '<path d="m14.500 6-6 6 6 6"/>', direita: '<path d="m9.500 6 6 6-6 6"/>',
   local: '<path d="M12 21c4.500-4.600 6.700-8 6.700-11a6.700 6.700 0 0 0-13.400 0c0 3 2.200 6.400 6.700 11z"/><circle cx="12" cy="10" r="2.400"/>',
   relogio: '<circle cx="12" cy="12" r="8"/><path d="M12 7.500V12l3 2"/>',
@@ -38,10 +35,24 @@ export function spring(total, on, label) {
   return new Raw(`<svg class="mola" width="${total * 8 + 6}" height="22" viewBox="0 0 ${total * 8 + 6} 22" fill="none" ${label ? `role="img" aria-label="${esc(label)}"` : 'aria-hidden="true"'}>
 <g class="livre">${loops.slice(on).map(loop).join('')}</g><g class="cheia">${loops.slice(0, on).map(loop).join('')}</g></svg>`);
 }
-export const bigSpring = () => new Raw(`<svg class="mola-grande" viewBox="0 0 640 220" fill="none" preserveAspectRatio="xMidYMid slice" aria-hidden="true">${
-  Array.from({ length: 13 }, (_, i) => `<ellipse cx="${20 + i * 50}" cy="110" rx="42" ry="92" transform="rotate(9 ${20 + i * 50} 110)"/>`).join('')}</svg>`);
+// O leque: um V por cor, de fora para dentro. É desenhado com linhas grossas que saem do mesmo ponto.
+const VS = { apagado: '#2b6a56', escuro: '#1f5a48', treino: '#ff6b2c', pilates: '#f6b6cf', ceu: '#a9cdf0', claro: '#f2f5f1' };
+export function fan(colors) {
+  const n = colors.length, step = n < 4 ? 23 : 68 / (n - 1), first = n === 1 ? 35 : (n < 4 ? 73 : 82) - step * (n - 1);
+  const at = (deg, r) => `${(Math.sin(deg * Math.PI / 180) * r).toFixed(1)} ${(-Math.cos(deg * Math.PI / 180) * r).toFixed(1)}`;
+  const v = (color, i) => {
+    const deg = first + step * (n - 1 - i), [hx, hy] = at(-deg, 580).split(' ');
+    return `<g stroke="${VS[color]}" fill="${VS[color]}"><path fill="none" d="M${at(-deg, 467)} 0 0 ${at(deg, 824)}"/><circle cx="${hx}" cy="${hy}" r="47" stroke="none"/></g>`;
+  };
+  return new Raw(`<svg class="leque" viewBox="-640 -860 1500 860" stroke-width="70" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${colors.map(v).join('')}</svg>`);
+}
+// Um V por treino do objetivo: com cor quando está feito.
+export const goalFan = (done, goal) => fan(Array.from({ length: goal }, (_, i) => i < done ? ['treino', 'pilates', 'ceu', 'claro'][i % 4] : 'apagado'));
 
 export const studio = () => process.env.STUDIO_NAME || 'O Meu Estúdio';
+// Com o nome da marca aparece o logótipo; com outro nome, o nome escrito.
+export const brand = (white) => studio().trim().toLowerCase() === 'leve'
+  ? html`<img src="/marca/leve-${white ? 'branco' : 'cor'}.svg" width="349" height="145" alt="Leve">` : studio();
 export const initials = (n) => n.trim().split(/\s+/).filter((_, i, a) => i === 0 || i === a.length - 1).map((w) => [...w][0].toUpperCase()).join('');
 export const avatar = (n, cls = '') => html`<span class="avatar ${cls}" aria-hidden="true">${initials(n)}</span>`;
 
@@ -70,8 +81,8 @@ export function layout({ user, path = '', title, flash, body, s }) {
 <link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/icon-${s.theme}-192.png"><link rel="apple-touch-icon" href="/icon-${s.theme}-192.png">
 <link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script>${path === '/equipa/semana' && html`<script src="/semana.js" defer></script>`}</head><body class="${user ? 'dentro' : 'fora'}">
 <a class="saltar" href="#conteudo">Saltar para o conteúdo</a>
-${user && html`<header class="topo"><a class="marca" href="/">${studio()}</a><a href="/perfil" aria-label="Perfil">${avatar(user.name)}</a></header>
-<nav class="menu" aria-label="Principal"><a class="marca" href="/">${studio()}</a>
+${user && html`<header class="topo"><a class="marca" href="/">${brand()}</a><a href="/perfil" aria-label="Perfil">${avatar(user.name)}</a></header>
+<nav class="menu" aria-label="Principal"><a class="marca" href="/">${brand()}</a>
 ${tabs.map(([href, label, i, cls]) => html`<a href="${href}" class="${cls}" ${href === at ? html`aria-current="page"` : ''}>${icon(i)}<span>${label}</span></a>`)}</nav>`}
 <main id="conteudo">${flash && html`<p class="aviso ${flash.ok ? 'bom' : 'mau'}" role="status">${flash.text}</p>`}${body}
 <footer>${contact.length > 0 && html`<p>${contact.join(' · ')}</p>`}<p><a href="/privacidade">Privacidade</a>

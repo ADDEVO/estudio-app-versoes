@@ -30,7 +30,7 @@ $ecra = [Drawing.Graphics]::FromHwnd([IntPtr]::Zero)
 $escala = $ecra.DpiX / 96
 $ecra.Dispose()
 function P($n) { return [int]($n * $escala) }
-$verde = [Drawing.ColorTranslator]::FromHtml('#1f5a48')
+$verde = [Drawing.ColorTranslator]::FromHtml('#12392f')
 $cinza = [Drawing.ColorTranslator]::FromHtml('#596169')
 $vermelho = [Drawing.ColorTranslator]::FromHtml('#a4283a')
 $largura = 484   # espaço para o texto
@@ -221,11 +221,12 @@ function PaginaErro($titulo, [scriptblock]$outraVez) {
 }
 
 # --- Instalar ----------------------------------------------------------------
-$R = @{ Nome = ''; Email = ''; Passe = '' }
+$R = @{ Nome = 'Leve'; Email = ''; Passe = '' }
 function BoasVindas {
     $nova = NumeroDaVersao $Origem
     if ($J.Atualizar) {
-        Pagina 'Atualizar a app de marcações' "Este computador já tem a app. Vai ficar com a versão $nova.`n`nClientes, aulas, planos e palavras-passe ficam como estão. A app só se desliga durante alguns segundos.`n`nDemora cerca de dois minutos e precisa de internet."
+        $nome = $(if ((LerEnv (Join-Path $Base '.env'))['MARCA']) { '' } else { ' e com o nome Leve' })
+        Pagina 'Atualizar a app de marcações' "Este computador já tem a app. Vai ficar com a versão $nova$nome.`n`nClientes, aulas, planos e palavras-passe ficam como estão. A app só se desliga durante alguns segundos.`n`nDemora cerca de dois minutos e precisa de internet."
         Botoes 'Atualizar' { Instalacao } $null $null 'Cancelar'
     } else {
         Pagina 'Instalar a app de marcações' "Este assistente põe a app a funcionar neste computador (versão $nova).`n`nVou pedir o nome do estúdio e o email e a palavra-passe com que vais entrar. O resto é automático.`n`nDemora cerca de três minutos e precisa de internet."

@@ -137,6 +137,9 @@ function PrepararCodigo {
 
 # Na instalação só se pergunta o que é mesmo preciso. O resto está em "Configurar a app".
 function PrepararConfig($cfg) {
+    # A versão 7 trouxe o nome Leve. Entra uma só vez: quem o mudar depois fica com o que escolheu.
+    if ($cfg['STUDIO_NAME'] -and -not $cfg['MARCA']) { $cfg['STUDIO_NAME'] = 'Leve' }
+    $cfg['MARCA'] = 'leve'
     if (-not $cfg['STUDIO_NAME']) { Titulo 'O teu estúdio' }
     while (-not $cfg['STUDIO_NAME']) { $cfg['STUDIO_NAME'] = Perguntar 'Nome do estúdio' '' }
     if (-not $cfg['PORT']) {

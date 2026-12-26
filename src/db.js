@@ -57,7 +57,7 @@ export function openDb(path = dbPath()) {
     CREATE INDEX IF NOT EXISTS bookings_user ON bookings(user_id);
     CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     INSERT OR IGNORE INTO settings VALUES ('auto_confirm','1'), ('cancel_hours','12'), ('student_marks','0'),
-      ('theme','floresta'), ('address',''), ('phone',''), ('contact_email',''), ('legal_name',''), ('nif',''),
+      ('theme','leve'), ('address',''), ('phone',''), ('contact_email',''), ('legal_name',''), ('nif',''),
       ('require_pass','0'), ('no_show_charges','1');
     -- O que o estúdio vende. Preços em cêntimos; weekly vazio = sem limite por semana.
     CREATE TABLE IF NOT EXISTS plans (
@@ -121,6 +121,9 @@ export function openDb(path = dbPath()) {
     if (!db.prepare('SELECT 1 x FROM pragma_table_info(?) WHERE name=?').get(table, column))
       db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${def}`);
   };
+  // O visual da versão 7 entra uma só vez nas bases de dados que já existiam. Depois, a cor é a que se escolher em Definições.
+  if (!db.prepare(`SELECT 1 x FROM settings WHERE key='visual'`).get())
+    db.exec(`UPDATE settings SET value='leve' WHERE key='theme'; INSERT OR IGNORE INTO settings VALUES ('visual','7')`);
   add('users', 'bio', `TEXT NOT NULL DEFAULT ''`);
   add('users', 'reminders', 'INTEGER NOT NULL DEFAULT 1');
   add('users', 'privacy_at', 'TEXT');

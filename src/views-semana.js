@@ -18,6 +18,7 @@ export function weekPage({ day, from, list, names, who, admin, teachers }) {
   return html`<header class="cabeca"><h1>Calendário</h1><a class="btn" href="/equipa/nova?dia=${day < today() ? today() : day}${q}">Criar aula</a></header>
 <div class="barra-semana"><div class="linha">${link(addDays(day, -7), 'Semana anterior', 'esquerda')}${link(addDays(day, 7), 'Semana seguinte', 'direita')}<h2>${fmtShort(from)} a ${fmtShort(days[6])}</h2></div>
 <a class="btn claro mini" data-troca href="/equipa/semana?dia=${today()}${q}">Hoje</a>
+<p class="legenda nomes"><span class="cor pilates">Pilates</span><span class="cor pt">Treino</span><span class="sem-conta">Ainda sem conta</span></p>
 ${admin && teachers.length > 1 && html`<div class="filtros" role="group" aria-label="Instrutor"><a class="filtro" data-troca href="/equipa/semana?dia=${day}" ${!who && html`aria-current="true"`}>Todos</a>${teachers.map((x) => html`<a class="filtro" data-troca href="/equipa/semana?dia=${day}&instrutor=${x.id}" ${who === x.id && html`aria-current="true"`}>${x.name}</a>`)}</div>`}</div>
 <p class="fino dica">Arrasta uma aula para mudar o dia ou a hora. Carrega num espaço vazio para criar uma aula.</p>
 <div class="semana" data-de="${first}" data-ate="${last}" data-vista="${day}" data-instrutor="${admin ? who : 0}">

@@ -36,9 +36,9 @@ export function makeMailer(env = process.env) {
       return console.log(`[email não enviado, falta configurar] ${subject}${env.NODE_ENV === 'production' ? '' : `\n${body}\n`}`);
     }
     const html = `<div style="font:16px/1.55 Arial,sans-serif;color:#1b2420;max-width:520px;margin:0 auto;padding:24px">
-<p style="font-size:18px;font-weight:bold;margin:0 0 20px">${esc(studio)}</p><p>Olá ${esc(user.name)},</p>
+<p style="font-size:18px;font-weight:bold;color:#12392f;margin:0 0 20px">${esc(studio)}</p><p>Olá ${esc(user.name)},</p>
 ${text.split('\n\n').map((p) => `<p>${esc(p).replace(/\n/g, '<br>').replace(/(https?:\/\/\S+)/g, '<a href="$1">$1</a>')}</p>`).join('')}
-${url ? `<p style="margin:28px 0"><a href="${esc(url)}" style="background:#1f5a48;color:#fff;text-decoration:none;padding:12px 20px;border-radius:10px;font-weight:bold">Ver na app</a></p>` : ''}</div>`;
+${url ? `<p style="margin:28px 0"><a href="${esc(url)}" style="background:#12392f;color:#fff;text-decoration:none;padding:12px 20px;border-radius:14px;font-weight:bold">Ver na app</a></p>` : ''}</div>`;
     return send({ to: user.email, subject, text: body, html })
       .catch((e) => console.error(`Falhou o envio de "${subject}":`, e.message));
   };

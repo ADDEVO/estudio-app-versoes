@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { appUrl } from './config.js';
 import { checkPw, digest, hashPw, newToken, normEmail, normPhone, validEmail } from './auth.js';
 import { ics } from './ics.js';
-import { FORMAT, MODALITY, THEMES, UserError, classLabel, makeLogic } from './logic.js';
+import { FORMAT, MODALITY, ROLES, THEMES, UserError, classLabel, makeLogic } from './logic.js';
 import { addDays, fmtDate, fmtDay, gridOf, hour, isDay, isTime, isMonth, monday, now, today } from './time.js';
 import { layout, num, studio } from './ui.js';
 import * as V from './views.js';
@@ -600,7 +600,7 @@ export function makeApp(db, mailer, { sms = false } = {}) {
   app.get('/admin', admin, (req, res) => res.page('Definições', E.adminPage({ s: L.settings(), about: { version, updates: updates() }, mailReady, sms })));
   const teamView = (req, res, links) => {
     const m = monday(today());
-    res.page('Instrutores', E.teamPage({ links, team: L.all(`SELECT u.id, u.name, u.email, u.phone, u.role,
+    res.page('Instrutores', E.teamPage({ me: req.user.id, links, team: L.all(`SELECT u.id, u.name, u.email, u.phone, u.role,
       (SELECT count(*) FROM classes c WHERE c.instructor_id=u.id AND c.cancelled=0 AND c.starts>=? AND c.starts<?) week,
       (SELECT count(DISTINCT b.user_id) FROM bookings b JOIN classes c ON c.id=b.class_id WHERE c.instructor_id=u.id AND c.cancelled=0 AND b.status='confirmada' AND c.starts>=? AND c.starts<?) people,
       (SELECT min(c.starts) FROM classes c WHERE c.instructor_id=u.id AND c.cancelled=0 AND c.starts>?) next
@@ -611,6 +611,11 @@ export function makeApp(db, mailer, { sms = false } = {}) {
     const x = L.one(`SELECT id FROM users WHERE id=? AND role='professor'`, Number(req.params.id));
     if (!x) return res.go('/admin/instrutores', 'Instrutor não encontrado.', false);
     teamView(req, res, { [x.id]: origin(req) + resetToken(x.id, 864e5) });
+  });
+  app.post('/admin/contas/:id/tipo', admin, (req, res) => {
+    const id = Number(req.params.id), role = String(req.body.tipo || ''), page = (r) => r === 'aluno' ? `/equipa/alunos/${id}` : '/admin/instrutores';
+    try { const u = L.setRole(id, role, req.user.id); res.go(page(role), `${u.name}: a conta é agora do tipo ${ROLES[role]}.`); }
+    catch (e) { res.go(page(L.one('SELECT role FROM users WHERE id=?', id)?.role), back(e).text, false); }
   });
   app.post('/admin/definicoes', admin, (req, res) => attempt(res, '/admin', () => {
     const b = req.body, h = Number(b.cancel_hours), text = (v, n) => String(v || '').trim().slice(0, n);

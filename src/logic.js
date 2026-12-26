@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { tx } from './db.js';
 import { normPhone } from './auth.js';
 import { makePacks } from './packs.js';
-import { FORMAT, MODALITY, UserError, classLabel, fail } from './tipos.js';
+import { FORMAT, MODALITY, ROLES, UserError, classLabel, fail } from './tipos.js';
 import { addDays, addMin, fmtDay, hour, isDay, isTime, minutes, monday, now, today, weekday } from './time.js';
 
 export * from './tipos.js';
@@ -319,6 +319,25 @@ export function makeLogic(db, notify) {
     return list.length;
   }
 
+  // Muda o tipo de conta. Ninguém muda o próprio, por isso há sempre pelo menos uma administração.
+  function setRole(userId, role, by) {
+    return atomic(() => {
+      const u = one('SELECT * FROM users WHERE id=? AND deleted=0', userId) || fail('Conta não encontrada.');
+      if (!Object.hasOwn(ROLES, role)) fail('Escolhe o tipo de conta.');
+      if (u.id === by) fail('Não podes mudar o tipo da tua própria conta. Pede a outra pessoa da administração.');
+      if (!u.pw) fail('Esta pessoa ainda não criou conta.');
+      if (u.role === role) return u;
+      if (u.role === 'aluno') {
+        if (one(`SELECT 1 x FROM weekly_people WHERE user_id=?`, u.id) || one(`SELECT 1 x FROM bookings b JOIN classes c ON c.id=b.class_id
+          WHERE b.user_id=? AND b.status IN ('pendente','confirmada','espera') AND c.cancelled=0 AND c.starts>?`, u.id, now())) fail('Esta pessoa ainda tem aulas marcadas. Tira-a primeiro das aulas.');
+        if (u.plan_id || one(`SELECT 1 x FROM passes WHERE user_id=? AND (status='pedido' OR (status='ativo' AND ends>=?))`, u.id, today())) fail('Esta pessoa ainda tem um plano ou pack. Termina-o ou anula-o primeiro.');
+      } else if (role === 'aluno' && (one(`SELECT 1 x FROM classes WHERE instructor_id=? AND cancelled=0 AND ends>?`, u.id, now())
+        || one(`SELECT 1 x FROM weekly WHERE instructor_id=? AND ended=0`, u.id))) fail('Esta pessoa ainda dá aulas. Passa primeiro as aulas para outro instrutor.');
+      run('UPDATE users SET role=?, active=1 WHERE id=?', role, u.id);
+      return u;
+    });
+  }
+
   const managed = (id, user) => {
     const c = one('SELECT * FROM classes WHERE id=?', id);
     if (!c || !canManage(user, c)) fail('Só podes gerir as tuas próprias aulas.');
@@ -424,5 +443,5 @@ export function makeLogic(db, notify) {
     });
   }
 
-  return { bookWeekly, moveClass, setActive, extendAll, weeklyOf, one, all, run, settings, book, cancelOwn, markOwn, staffAction, createClasses, editClass, markAll, cancelClass, deleteAccount, dueReminders, dueSms, canManage, deadline, clash, ...P };
+  return { bookWeekly, moveClass, setActive, setRole, extendAll, weeklyOf, one, all, run, settings, book, cancelOwn, markOwn, staffAction, createClasses, editClass, markAll, cancelClass, deleteAccount, dueReminders, dueSms, canManage, deadline, clash, ...P };
 }

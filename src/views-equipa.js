@@ -1,4 +1,4 @@
-import { FORMAT, MODALITY, THEMES, euro, kind } from './logic.js';
+import { FORMAT, MODALITY, ROLES, THEMES, euro, kind } from './logic.js';
 import { avatar, calendar, check, field, hidden, html, icon, num, parts, post, pwNew } from './ui.js';
 import { chip, name, seats, tile } from './views.js';
 import { planBox, studentPacks } from './views-packs.js';
@@ -107,7 +107,7 @@ export const studentPage = ({ x, plan, list, done, month, missed, admin, link, c
 <header class="cabeca">${avatar(x.name, x.pw ? 'grande' : 'grande sem-conta')}<div><h1>${x.name}</h1><p>${num(x.id)} · ${x.pw ? 'Conta criada' : 'Inscrito(a)'} em ${fmtDate(x.created_at.slice(0, 10))}</p></div><span class="estado ${x.active ? 'bom' : ''}">${x.active ? 'Ativo' : 'Não ativo'}</span></header>
 <dl class="numeros"><div><dt>Este mês</dt><dd>${month}</dd></div><div><dt>Total realizado</dt><dd>${done}</dd></div><div><dt>Faltas</dt><dd>${missed}</dd></div></dl>
 <section class="painel"><h2>Contacto</h2><p><a href="mailto:${x.email}">${x.email}</a></p>${x.phone && html`<p><a href="tel:${x.phone.replace(/[^\d+]/g, '')}">${x.phone}</a></p>`}
-${admin && x.pw && resetBox(`/equipa/alunos/${x.id}/link`, link)}</section>
+${admin && x.pw && html`${resetBox(`/equipa/alunos/${x.id}/link`, link)}${typeBox(x)}`}</section>
 ${admin && !x.pw && waitingBox({ x, link, canInvite })}
 ${(admin || plan) && planBox({ x, plan, plans, admin })}
 ${(admin || s.packs) && studentPacks({ x, list: passes, plans, admin })}
@@ -115,6 +115,8 @@ ${(admin || s.packs) && studentPacks({ x, list: passes, plans, admin })}
 ${admin && html`<section class="painel"><h2>${x.active ? 'Cliente ativo' : 'Cliente não ativo'}</h2><p class="fino">${x.active ? 'Se deixar de estar ativo, sai já das aulas marcadas, deixa de poder marcar e a mensalidade não se renova. A ficha e o histórico ficam guardados.' : 'Ao ativar, volta a poder marcar aulas. Se tinha um plano, a mensalidade volta a renovar-se. Os lugares fixos têm de ser dados outra vez.'}</p>
 ${x.active ? html`<details><summary>Passar a não ativo</summary>${post(`/equipa/alunos/${x.id}/estado`, 'Sim, passar a não ativo', 'perigo', hidden('ativo', '0'))}</details>` : post(`/equipa/alunos/${x.id}/estado`, 'Ativar cliente', '', hidden('ativo', '1'))}</section>`}`;
 
+const typeBox = (u) => html`<details><summary>Mudar o tipo de conta</summary><p>Entra com o mesmo email e a mesma palavra-passe. A administração vê e muda tudo, incluindo preços e pagamentos.</p>
+<form class="form" method="post" action="/admin/contas/${u.id}/tipo"><label class="campo">Tipo de conta<select name="tipo">${Object.entries(ROLES).map(([k, l]) => html`<option value="${k}" ${u.role === k && 'selected'}>${l}</option>`)}</select></label><button>Mudar tipo de conta</button></form></details>`;
 const resetBox = (action, link) => link
   ? html`<label class="campo">Link para nova palavra-passe<input readonly value="${link}"><small>Envia-o só a esta pessoa. É válido durante 24 horas e só funciona uma vez.</small></label>`
   : html`<details><summary>Esqueceu-se da palavra-passe?</summary><p>Cria um link para lhe enviares, por exemplo por mensagem.</p>${post(action, 'Criar link', 'claro')}</details>`;
@@ -139,10 +141,10 @@ ${field('Prazo para cancelar (horas antes)', 'cancel_hours', html`type="number" 
 ${about.updates?.configurar && !mailReady && html`<p class="fino">Configura-se em "Configurar a app", no ambiente de trabalho do computador do estúdio.</p>`}</section>
 ${versionBox(about)}`;
 
-export const teamPage = ({ team, links = {} }) => html`<h1>Instrutores</h1>
-${team.map((t) => html`<section class="painel"><div class="aula">${avatar(t.name)}<span class="info"><b>${t.name}</b><span>${t.role === 'admin' ? 'Administração' : 'Instrutor(a)'} · ${t.email}</span>
+export const teamPage = ({ team, me, links = {} }) => html`<h1>Instrutores</h1>
+${team.map((t) => html`<section class="painel"><div class="aula">${avatar(t.name)}<span class="info"><b>${t.name}</b><span>${ROLES[t.role]} · ${t.email}</span>
 <span>${t.next ? `Próxima aula: ${fmtShort(t.next)}, às ${hour(t.next)}` : 'Sem próximas aulas'}</span></span>
 <span class="resumo"><b>${t.week}</b>${t.week === 1 ? 'aula esta semana' : 'aulas esta semana'}</span><span class="resumo"><b>${t.people}</b>${t.people === 1 ? 'cliente' : 'clientes'}</span>
-<a class="btn claro mini" href="/equipa/semana?instrutor=${t.id}">Ver aulas</a></div>${t.role === 'professor' && resetBox(`/admin/professores/${t.id}/link`, links[t.id])}</section>`)}
+<a class="btn claro mini" href="/equipa/semana?instrutor=${t.id}">Ver aulas</a></div>${t.role === 'professor' && resetBox(`/admin/professores/${t.id}/link`, links[t.id])}${t.id !== me && typeBox(t)}</section>`)}
 <section class="painel"><h2>Adicionar instrutor</h2><p class="fino">Entra com a própria conta e vê só as aulas que lhe estão associadas. Não vê preços nem pagamentos.</p><form class="form" method="post" action="/admin/professores">${field('Nome', 'name', html`required maxlength="80"`)}
 <div class="par">${field('Email', 'email', html`type="email" required`)}${field('Telemóvel (opcional)', 'phone', html`type="tel" maxlength="20"`)}</div>${field('Palavra-passe inicial', 'password', pwNew, 'Pelo menos 8 caracteres. O instrutor pode mudá-la no perfil.')}<button>Adicionar instrutor</button></form></section>`;

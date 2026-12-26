@@ -1,4 +1,4 @@
-import { kind } from './logic.js';
+import { ROLES, kind } from './logic.js';
 import { avatar, brand, calendar, check, fan, field, hidden, html, icon, num, parts, post, pwNew, studio } from './ui.js';
 import { myPlan, passCard, passNote } from './views-packs.js';
 import { offerCard, usualCard, weekCard } from './views-ritmo.js';
@@ -13,7 +13,7 @@ ${field('Email', 'email', html`type="email" required autocomplete="email" value=
 ${field('Palavra-passe', 'password', html`type="password" required autocomplete="current-password"`)}<button>Entrar</button></form>
 <p class="links"><a href="/registar">Criar conta</a><a href="/recuperar">Esqueci-me da palavra-passe</a></p>`);
 
-export const registerPage = (v = {}) => gate('Criar conta', 'Demora menos de um minuto. Depois já podes marcar.', html`<form class="form" method="post" action="/registar">
+export const registerPage = (v = {}) => gate('Criar conta', 'Demora menos de um minuto. Depois já podes marcar.', html`<p class="fino">Esta conta é de cliente. As de instrutor são criadas pelo estúdio.</p><form class="form" method="post" action="/registar">
 ${field('Nome', 'name', html`required maxlength="80" autocomplete="name" value="${v.name}"`)}
 ${field('Email', 'email', html`type="email" required autocomplete="email" value="${v.email}"`)}
 ${field('Telemóvel (opcional)', 'phone', html`type="tel" maxlength="20" autocomplete="tel" value="${v.phone}"`, 'Para o estúdio te avisar de alterações de última hora.')}
@@ -120,7 +120,7 @@ ${list.length ? list.map((b) => mineRow(b, tab === 'historico' && studentMarks &
 
 // ---------- Perfil ----------
 export const profilePage = ({ user: u, plan, s, total, mailReady }) => html`<header class="cabeca">${avatar(u.name, 'grande')}<div><h1>${u.name}</h1>
-<p>${u.role === 'aluno' ? `${num(u.id)} · Conta criada em ${fmtDate(u.created_at.slice(0, 10))} · ${total} ${total === 1 ? 'treino realizado' : 'treinos realizados'}` : u.role === 'admin' ? 'Administração' : 'Instrutor(a)'}</p></div></header>
+<p>${num(u.id)} · Conta criada em ${fmtDate(u.created_at.slice(0, 10))}${u.role === 'aluno' && ` · ${total} ${total === 1 ? 'treino realizado' : 'treinos realizados'}`}</p></div><span class="estado bom">Conta de ${ROLES[u.role].toLowerCase()}</span></header>
 <div class="perfil">${plan && myPlan(plan)}<section class="painel"><h2>Dados pessoais</h2><form class="form" method="post" action="/perfil/dados">
 ${field('Nome', 'name', html`required maxlength="80" autocomplete="name" value="${u.name}"`)}
 ${field('Telemóvel', 'phone', html`type="tel" maxlength="20" autocomplete="tel" value="${u.phone}"`)}

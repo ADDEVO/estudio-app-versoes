@@ -262,3 +262,27 @@ test('HTTP: link de palavra-passe só pela administração; registo exige a pol�
   const priv = await text('/privacidade');
   assert.ok(priv.includes('data-tema="terra"') && priv.includes('Rua &#60;b&#62;') && priv.includes('NIF 123456789'));
 });
+test('HTTP: tipo de conta no perfil, e só a administração o muda', async (t) => {
+  const { db, L, ids, cls, bid } = await setup(), { req, enter, text } = await serve(t, db, () => {});
+  const role = (id) => L.one('SELECT role FROM users WHERE id=?', id).role, a = await enter('a'), adm = await enter('admin');
+  for (const [who, type] of [['a', 'cliente'], ['prof', 'instrutor'], ['admin', 'administração']]) assert.match(await text('/perfil', await enter(who)), new RegExp(`Conta de ${type}`));
+  for (const who of [a, await enter('prof')]) assert.equal((await req(`/admin/contas/${ids.a}/tipo`, { tipo: 'admin' }, who)).status, 403);
+  assert.match(await text(`/equipa/alunos/${ids.a}`, adm), /Mudar o tipo de conta/);
+  assert.ok(!(await text(`/equipa/alunos/${ids.a}`, await enter('prof'))).includes('Mudar o tipo de conta'));
+  await req(`/admin/contas/${ids.a}/tipo`, { tipo: 'dono' }, adm);
+  assert.equal(role(ids.a), 'aluno');
+  await req(`/admin/contas/${ids.a}/tipo`, { tipo: 'admin' }, adm);
+  assert.equal(role(ids.a), 'admin');
+  assert.equal((await req('/admin', null, a)).status, 200, 'vale logo, sem voltar a entrar');
+  await req(`/admin/contas/${ids.admin}/tipo`, { tipo: 'aluno' }, adm);
+  assert.equal(role(ids.admin), 'admin', 'ninguém muda o próprio tipo');
+  const k = cls(3 * DAY, 4);
+  L.book(k, ids.b);
+  await req(`/admin/contas/${ids.b}/tipo`, { tipo: 'professor' }, adm);
+  await req(`/admin/contas/${ids.prof}/tipo`, { tipo: 'aluno' }, adm);
+  assert.deepEqual([role(ids.b), role(ids.prof)], ['aluno', 'professor'], 'com aulas marcadas não muda');
+  L.cancelOwn(bid(k, ids.b), ids.b);
+  await req(`/admin/contas/${ids.b}/tipo`, { tipo: 'professor' }, adm);
+  await req(`/admin/contas/${ids.prof2}/tipo`, { tipo: 'aluno' }, adm);
+  assert.deepEqual([role(ids.b), role(ids.prof2)], ['professor', 'aluno']);
+});

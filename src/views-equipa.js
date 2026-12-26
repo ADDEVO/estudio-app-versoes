@@ -79,7 +79,8 @@ const resetBox = (action, link) => link
 const versionBox = ({ version: v, updates: u }) => v && html`<section class="painel"><h2>Versão</h2><p>Versão ${v.numero}, de ${fmtDate(v.data)}.</p>
 ${u?.estado === 'falhou' && html`<p class="aviso espera">A versão ${u.numero} não arrancou neste computador. Ficou a anterior, que está a funcionar. A app volta a atualizar-se quando sair a seguinte.</p>`}
 ${u?.estado === 'instalador' && html`<p class="aviso espera">A versão ${u.numero} precisa de ser instalada por ti. <a href="${u.instalador}">Descarrega o instalador</a> no computador do estúdio e abre-o. Os dados mantêm-se.</p>`}
-${u && html`<p class="fino">A app atualiza-se sozinha durante a noite. ${u.verificado && `Última verificação: ${fmtDate(u.verificado)}, às ${hour(u.verificado)}.`}</p>`}</section>`;
+${u && html`<p class="fino">A app atualiza-se sozinha durante a noite. ${u.verificado && `Última verificação: ${fmtDate(u.verificado)}, às ${hour(u.verificado)}.`}</p>`}
+${u?.configurar && html`<p class="fino">Para mudar o nome do estúdio, o endereço na internet, o email ou as cópias de segurança, abre "Configurar a app" no ambiente de trabalho do computador do estúdio.</p>`}</section>`;
 
 export const adminPage = ({ s, team, links = {}, about = {} }) => html`<h1>Definições</h1><form class="form criar" method="post" action="/admin/definicoes">
 <fieldset class="painel"><legend>Estúdio</legend>${field('Morada', 'address', html`maxlength="160" value="${s.address}"`, 'Aparece nas aulas, com ligação ao mapa.')}

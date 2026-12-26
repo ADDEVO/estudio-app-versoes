@@ -26,6 +26,8 @@ test('Definições mostram a versão e o que se passou com a atualização', () 
   assert.match(page(null), new RegExp(`Versão ${version.numero}, de `));
   assert.doesNotMatch(page(null), /atualiza-se sozinha/);
   assert.match(page({ estado: 'atual', numero: 1, verificado: '2026-12-26T04:10' }), /26 de dezembro de 2026, às 04:10/);
+  assert.doesNotMatch(page({ estado: 'atual', numero: 1 }), /Configurar a app/);
+  assert.match(page({ estado: 'atual', numero: 1, configurar: true }), /Configurar a app/);
   assert.match(page({ estado: 'falhou', numero: 9 }), /versão 9 não arrancou/);
   assert.match(page({ estado: 'instalador', numero: 9, instalador: 'https://x.pt/i.zip' }), /href="https:\/\/x\.pt\/i\.zip"/);
 });

@@ -1,10 +1,11 @@
 ﻿#Requires -Version 5.1
 # Instala, atualiza ou reconfigura a app neste computador.
-# Correr através de INSTALAR.bat, que pede permissão de administrador.
+# Correr através de INSTALAR.bat ou de "Configurar a app", que pedem permissão de administrador.
 param(
     [string]$Base = (Join-Path $env:ProgramData 'EstudioApp'),
     [string]$Origem = (Split-Path -Parent $PSScriptRoot),
     [string]$Versoes = 'https://github.com/ADDEVO/estudio-app-versoes/releases',
+    [switch]$Configurar, # abre só o menu de configuração
     [switch]$Atualizar   # usado todas as noites pela tarefa do Windows: não faz perguntas
 )
 $ErrorActionPreference = 'Stop'
@@ -133,10 +134,10 @@ function PrepararCodigo {
     if ($c -ne 0) { throw 'A instalação dos componentes falhou. Confirma a ligação à internet e tenta de novo.' }
 }
 
-function Configurar($cfg) {
-    Titulo 'Configuração (Enter mantém o valor entre parênteses retos)'
-    do { $cfg['STUDIO_NAME'] = Perguntar 'Nome do estúdio' $cfg['STUDIO_NAME'] } until ($cfg['STUDIO_NAME'])
-
+# Na instalação só se pergunta o que é mesmo preciso. O resto está em "Configurar a app".
+function PrepararConfig($cfg) {
+    if (-not $cfg['STUDIO_NAME']) { Titulo 'O teu estúdio' }
+    while (-not $cfg['STUDIO_NAME']) { $cfg['STUDIO_NAME'] = Perguntar 'Nome do estúdio' '' }
     if (-not $cfg['PORT']) {
         $cfg['PORT'] = [string](3080..3120 | Where-Object { PortaLivre $_ } | Select-Object -First 1)
         if (-not $cfg['PORT']) { throw 'Não há nenhuma porta livre entre 3080 e 3120.' }
@@ -147,31 +148,6 @@ function Configurar($cfg) {
     $cfg['BACKUP_DIR'] = './copias'
     $cfg['LOG_FILE'] = './logs/app.log'
     $cfg['UPDATE_STATUS'] = './atualizacao.json'
-
-    Titulo 'Endereço na internet'
-    Nota 'Se ainda não tens um endereço fixo, carrega em Enter. Podes voltar a correr isto mais tarde.'
-    while ($true) {
-        $u = (Perguntar 'Endereço público, por exemplo https://marcacoes.oteuestudio.pt' $cfg['APP_URL']).TrimEnd('/')
-        if ($u -and $u -notmatch '^https?://') { $u = "https://$u" }
-        if (-not $u -or $u -match '^https://[A-Za-z0-9.-]+\.[A-Za-z]{2,}$') { $cfg['APP_URL'] = $u; break }
-        Aviso 'Escreve só o endereço, sem mais nada a seguir. Tem de ser https.'
-    }
-
-    Titulo 'Email'
-    Nota 'Para enviar confirmações pelo Gmail precisas de uma "palavra-passe de aplicação":'
-    Nota 'https://myaccount.google.com/apppasswords (é preciso ter a verificação em dois passos ligada).'
-    Nota 'Carrega em Enter para não mexer no email agora.'
-    $mail = Perguntar 'Endereço do Gmail' ''
-    if ($mail) {
-        $seg = (PerguntarSegredo 'Palavra-passe de aplicação (16 letras, não aparece no ecrã)') -replace '\s', ''
-        if ($mail -match '^[^@\s]+@[^@\s]+\.[^@\s]+$' -and $seg) {
-            $cfg['SMTP_URL'] = 'smtps://{0}:{1}@smtp.gmail.com:465' -f [Uri]::EscapeDataString($mail), [Uri]::EscapeDataString($seg)
-            $cfg['MAIL_FROM'] = $mail
-            return $mail
-        }
-        Aviso 'Endereço ou palavra-passe em falta. O email ficou como estava.'
-    }
-    return ''
 }
 
 function CriarAdministracao {
@@ -191,18 +167,6 @@ function CriarAdministracao {
     }
 }
 
-function RecuperarCopia {
-    $db = Join-Path $Base 'data/estudio.db'
-    if (Test-Path $db) { return }
-    Titulo 'Dados'
-    while ($true) {
-        $f = (Perguntar 'Tens uma cópia de segurança para recuperar? Caminho do ficheiro (Enter = começar do zero)' '').Trim('"')
-        if (-not $f) { return }
-        if (Test-Path -LiteralPath $f -PathType Leaf) { Copy-Item -LiteralPath $f -Destination $db; Nota 'Cópia recuperada.'; return }
-        Aviso 'Não encontrei esse ficheiro.'
-    }
-}
-
 function RegistarApp {
     $acao = New-ScheduledTaskAction -Execute $script:Node -Argument '--disable-warning=ExperimentalWarning app\src\server.js' -WorkingDirectory $Base
     # Arranca com o Windows, mesmo sem ninguém entrar. De 5 em 5 minutos volta a arrancar se tiver parado.
@@ -216,89 +180,28 @@ function RegistarApp {
     Register-ScheduledTask -TaskName $Tarefa -Action $acao -Trigger $quando -Settings $def -Principal $quem -Force | Out-Null
 }
 
-function CopiasForaDoDisco {
-    Titulo 'Cópias de segurança'
-    Nota "A app faz uma cópia por dia em $(Join-Path $Base 'copias')."
-    Nota 'Se o disco avariar, essa cópia perde-se também. Indica uma pasta do OneDrive ou do Google Drive.'
-    $ficheiro = Join-Path $Base 'bin/copias.txt'
-    $atual = ''
-    if (Test-Path $ficheiro) { $atual = (Get-Content $ficheiro -Raw -Encoding UTF8).Trim() }
-    elseif ($env:OneDrive) { $atual = Join-Path $env:OneDrive 'Copias da app de marcacoes' }
-    $destino = (Perguntar 'Pasta (escreve "nao" para saltar)' $atual).Trim('"').TrimEnd('\')
-    if (-not $destino -or $destino -match '^n[aã]o$') {
-        if (Get-ScheduledTask -TaskName $TarefaCopias -ErrorAction SilentlyContinue) { Unregister-ScheduledTask -TaskName $TarefaCopias -Confirm:$false }
-        if (Test-Path $ficheiro) { Remove-Item $ficheiro }
-        Aviso 'Sem cópias fora deste disco.'
-        return
-    }
-    if ($destino -notmatch '^([A-Za-z]:\\|\\\\)[^"%]+$') { Aviso 'O caminho tem de ser completo, por exemplo C:\Users\nome\OneDrive\Copias. Não ficou configurado.'; return }
-
-    $utilizador = (Get-CimInstance Win32_ComputerSystem).UserName
-    if (-not $utilizador) { $utilizador = "$env:USERDOMAIN\$env:USERNAME" }
-    $origemCopias = Join-Path $Base 'copias'
-    Permissoes $origemCopias "${utilizador}:(OI)(CI)RX"
-    # Apaga da pasta externa as cópias com mais de 90 dias, mas deixa sempre as 30 mais recentes.
-    $limpar = "Get-ChildItem -LiteralPath '$($destino.Replace("'", "''"))' -Filter 'estudio-*.db' | Where-Object { `$_.Name -match '^estudio-\d{4}-\d{2}-\d{2}\.db`$' } | Sort-Object Name -Descending | Select-Object -Skip 30 | Where-Object { `$_.LastWriteTime -lt (Get-Date).AddDays(-90) } | Remove-Item"
-    $limpeza = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -NonInteractive -WindowStyle Hidden -Command `"$limpar`""
-    # O robocopy fica em último lugar, porque é o resultado dele que é verificado em baixo.
-    $acao = New-ScheduledTaskAction -Execute 'robocopy.exe' -Argument "`"$origemCopias`" `"$destino`" estudio-*.db /XO /FFT /R:2 /W:5 /NP"
-    $quando = @(
-        (New-ScheduledTaskTrigger -AtLogOn -User $utilizador),
-        (New-ScheduledTaskTrigger -Daily -At '13:00')
-    )
-    $def = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -StartWhenAvailable
-    $quem = New-ScheduledTaskPrincipal -UserId $utilizador -LogonType Interactive
-    Register-ScheduledTask -TaskName $TarefaCopias -Action $limpeza, $acao -Trigger $quando -Settings $def -Principal $quem -Force | Out-Null
-    [IO.File]::WriteAllText($ficheiro, $destino, (New-Object Text.UTF8Encoding($false)))
-
-    Start-ScheduledTask -TaskName $TarefaCopias
-    $estado = 'Running'
-    for ($i = 0; $i -lt 30 -and $estado -ne 'Ready'; $i++) { Start-Sleep -Seconds 1; $estado = [string](Get-ScheduledTask -TaskName $TarefaCopias).State }
-    $res = (Get-ScheduledTaskInfo -TaskName $TarefaCopias).LastTaskResult
-    # O robocopy devolve 0 a 7 quando corre bem.
-    if ($estado -eq 'Ready' -and $res -ge 0 -and $res -lt 8) { Nota "Primeira cópia feita em $destino." }
-    else { Aviso "A cópia para $destino não funcionou (código $res). Confirma a pasta e corre isto de novo." }
-}
-
-function InstalarTunel($porta) {
-    Titulo 'Ligação à internet (Cloudflare Tunnel)'
-    $exe = Join-Path $Base 'bin/cloudflared.exe'
-    $servico = Get-CimInstance Win32_Service -Filter "Name='cloudflared'"
-    $nosso = $servico -and $servico.PathName -like "*$([IO.Path]::GetFullPath($exe))*"
-    $novo = "$exe.novo"
+# Serve para o endereço de teste e para o endereço fixo.
+function InstalarCloudflared {
+    $exe = Join-Path $Base 'bin/cloudflared.exe'; $verificar = Join-Path $Base 'bin/verificar.exe'
     Nota 'A descarregar o cloudflared (cerca de 56 MB)...'
-    Invoke-WebRequest 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe' -OutFile $novo -UseBasicParsing
-    # O Windows só reconhece a assinatura em ficheiros .exe.
-    $verificar = Join-Path $Base 'bin/verificar.exe'
-    Move-Item $novo $verificar -Force
+    Invoke-WebRequest 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe' -OutFile $verificar -UseBasicParsing
     $ass = Get-AuthenticodeSignature $verificar
     if ($ass.Status -ne 'Valid' -or $ass.SignerCertificate.Subject -notmatch 'Cloudflare, Inc') {
         Remove-Item $verificar -Force
         throw 'O cloudflared descarregado não tem uma assinatura válida da Cloudflare.'
     }
+    $nosso = TunelNosso
     if ($nosso) { Stop-Service cloudflared -Force }
     Get-CimInstance Win32_Process -Filter "Name='cloudflared.exe'" |
         Where-Object { $_.ExecutablePath -eq [IO.Path]::GetFullPath($exe) } |
         ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
     Start-Sleep -Seconds 1
-    Move-Item $verificar $exe -Force
-    if ($nosso) { Start-Service cloudflared; Nota 'O túnel deste computador foi atualizado.' }
-
-    if ($servico -and -not $nosso) {
-        Aviso 'Este computador já tem um túnel da Cloudflare de outro programa. Não mexi nele.'
-        Nota "No painel da Cloudflare, acrescenta a esse túnel uma rota para http://localhost:$porta"
-        return
-    }
-    Nota 'Para um endereço fixo, cola aqui o comando de instalação que a Cloudflare te mostra.'
-    Nota 'Se ainda não o tens, carrega em Enter.'
-    $r = Perguntar 'Comando ou código da Cloudflare' ''
-    if (-not $r) { return }
-    if ($r -notmatch '(eyJ[A-Za-z0-9+/=_-]{40,})') { Aviso 'Não reconheci o código. O túnel não foi alterado.'; return }
-    $codigo = $Matches[1]
-    if ($nosso) { & $exe service uninstall | Out-Host; Start-Sleep -Seconds 2 }
-    & $exe service install $codigo | Out-Host
-    if ($LASTEXITCODE -ne 0) { Aviso 'A Cloudflare não aceitou o código. Copia o comando outra vez e corre isto de novo.'; return }
-    Nota "Túnel ligado. No painel da Cloudflare, a rota deve apontar para http://localhost:$porta"
+    Mover $verificar $exe
+    if ($nosso) { Start-Service cloudflared }
+}
+function TunelNosso {
+    $servico = Get-CimInstance Win32_Service -Filter "Name='cloudflared'"
+    return [bool]($servico -and $servico.PathName -like "*$([IO.Path]::GetFullPath((Join-Path $Base 'bin/cloudflared.exe')))*")
 }
 
 # --- Versões -----------------------------------------------------------------
@@ -320,7 +223,7 @@ function NumeroDaVersao($pasta) {
 }
 # A app mostra isto em Definições.
 function GravarEstado($estado, $numero) {
-    $j = [ordered]@{ estado = $estado; numero = $numero; verificado = (Get-Date -Format 'yyyy-MM-ddTHH:mm'); instalador = "$Versoes/latest/download/INSTALAR-ESTUDIO.zip" } | ConvertTo-Json
+    $j = [ordered]@{ estado = $estado; numero = $numero; verificado = (Get-Date -Format 'yyyy-MM-ddTHH:mm'); configurar = $true; instalador = "$Versoes/latest/download/INSTALAR-ESTUDIO.zip" } | ConvertTo-Json
     [IO.File]::WriteAllText((Join-Path $Base 'atualizacao.json'), $j, (New-Object Text.UTF8Encoding($false)))
 }
 function VersaoPublicada {
@@ -474,6 +377,209 @@ function AtualizarSozinho {
     } finally { $trinco.Dispose() }
 }
 
+# --- Configurar a app ---------------------------------------------------------
+# Grava a configuração e reinicia a app. Se ela não arrancar, volta à configuração anterior.
+function AplicarConfig($cfg) {
+    $env1 = Join-Path $Base '.env'; $antes = "$env1.antes"
+    Copy-Item $env1 $antes -Force
+    GravarEnv "$env1.novo" $cfg
+    Mover "$env1.novo" $env1
+    PararApp
+    $ok = ArrancarApp $cfg['PORT']
+    if (-not $ok) {
+        PararApp
+        Copy-Item $antes $env1 -Force
+        ArrancarApp $cfg['PORT'] | Out-Null
+    }
+    Remove-Item $antes -Force
+    if (-not $ok) { throw 'A app não arrancou com essa configuração. Voltei a pôr a anterior.' }
+    Nota 'Guardado.'
+}
+function MudarNome($cfg) {
+    Titulo 'Nome do estúdio'
+    $n = Perguntar 'Nome novo (Enter para voltar)' ''
+    if ($n) { $cfg['STUDIO_NAME'] = $n; AplicarConfig $cfg }
+}
+function MudarEndereco($cfg) {
+    Titulo 'Endereço na internet'
+    while ($true) {
+        $u = (Perguntar 'Endereço para os alunos, por exemplo https://marcacoes.oteuestudio.pt' $cfg['APP_URL']).TrimEnd('/')
+        if (-not $u) { return }
+        if ($u -notmatch '^https?://') { $u = "https://$u" }
+        if ($u -match '^https://[A-Za-z0-9.-]+\.[A-Za-z]{2,}$') { break }
+        Aviso 'Escreve só o endereço, sem mais nada a seguir. Tem de ser https.'
+    }
+    if ($u -ne $cfg['APP_URL']) { $cfg['APP_URL'] = $u; AplicarConfig $cfg }
+
+    $porta = $cfg['PORT']; $exe = Join-Path $Base 'bin/cloudflared.exe'; $nosso = TunelNosso
+    if (-not $nosso -and (Get-CimInstance Win32_Service -Filter "Name='cloudflared'")) {
+        Aviso 'Este computador já tem um túnel da Cloudflare de outro programa. Não mexi nele.'
+        Nota "No painel da Cloudflare, acrescenta a esse túnel uma rota para http://localhost:$porta"
+        return
+    }
+    if (-not (Test-Path $exe)) { InstalarCloudflared }
+    Nota 'Cola aqui o comando de instalação que a Cloudflare te mostra.'
+    $r = Perguntar $(if ($nosso) { 'Comando da Cloudflare (Enter mantém o que já está ligado)' } else { 'Comando da Cloudflare (Enter para voltar)' }) ''
+    if (-not $r) { return }
+    if ($r -notmatch '(eyJ[A-Za-z0-9+/=_-]{40,})') { throw 'Não reconheci o comando. O túnel não foi alterado.' }
+    $codigo = $Matches[1]
+    if ($nosso) { & $exe service uninstall | Out-Host; Start-Sleep -Seconds 2 }
+    & $exe service install $codigo | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw 'A Cloudflare não aceitou o comando. Copia-o outra vez e tenta de novo.' }
+    Nota "Túnel ligado. No painel da Cloudflare, a rota deve apontar para http://localhost:$porta"
+}
+# Só confirma que o Gmail aceita a conta. Ligação direta, porque o SmtpClient do Windows é cortado pelo Gmail.
+function EntrarNoGmail($mail, $seg) {
+    $c = New-Object Net.Sockets.TcpClient
+    $r = ''
+    try {
+        $c.Connect('smtp.gmail.com', 465)
+        $tls = New-Object Net.Security.SslStream($c.GetStream())
+        $tls.ReadTimeout = 20000
+        $tls.AuthenticateAsClient('smtp.gmail.com', $null, [Security.Authentication.SslProtocols]::Tls12, $true)
+        $ler = New-Object IO.StreamReader($tls)
+        $escrever = New-Object IO.StreamWriter($tls, (New-Object Text.ASCIIEncoding))
+        $escrever.NewLine = "`r`n"
+        $escrever.AutoFlush = $true
+        $conta = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("`0$mail`0$seg"))
+        foreach ($linha in '', 'EHLO localhost', "AUTH PLAIN $conta") {
+            if ($linha) { $escrever.WriteLine($linha) }
+            do { $r = $ler.ReadLine() } while ($r -match '^\d{3}-')
+        }
+    } catch { throw "Não consegui ligar ao Gmail. O email ficou como estava. ($($_.Exception.GetBaseException().Message))" }
+    finally { $c.Close() }
+    if ($r -match '^235') { return }
+    if ($r -match '^5') { throw 'O Gmail não aceitou o endereço ou a palavra-passe de aplicação. O email ficou como estava.' }
+    throw "O Gmail respondeu de forma inesperada. O email ficou como estava. ($r)"
+}
+function MudarEmail($cfg) {
+    Titulo 'Email'
+    Nota 'A app envia as confirmações e os lembretes pelo teu Gmail. Precisas de uma "palavra-passe de aplicação":'
+    Nota 'https://myaccount.google.com/apppasswords (é preciso ter a verificação em dois passos ligada).'
+    $mail = Perguntar 'Endereço do Gmail (Enter para voltar)' ''
+    if (-not $mail) { return }
+    $seg = (PerguntarSegredo 'Palavra-passe de aplicação (16 letras, não aparece no ecrã)') -replace '\s', ''
+    if ($mail -notmatch '^[^@\s]+@[^@\s]+\.[^@\s]+$' -or -not $seg) { throw 'Endereço ou palavra-passe em falta. O email ficou como estava.' }
+    Nota 'A confirmar com o Gmail...'
+    EntrarNoGmail $mail $seg
+    $cfg['SMTP_URL'] = 'smtps://{0}:{1}@smtp.gmail.com:465' -f [Uri]::EscapeDataString($mail), [Uri]::EscapeDataString($seg)
+    $cfg['MAIL_FROM'] = $mail
+    AplicarConfig $cfg
+    Nota 'O Gmail aceitou. A partir de agora a app envia emails.'
+}
+# Quem está a usar este ecrã, mesmo que a permissão de administrador tenha sido dada com outra conta.
+function UtilizadorDoEcra {
+    $p = Get-CimInstance Win32_Process -Filter "Name='explorer.exe' AND SessionId=$((Get-Process -Id $PID).SessionId)" | Select-Object -First 1
+    if ($p) {
+        $d = Invoke-CimMethod $p -MethodName GetOwner
+        if ($d.User) { return "$($d.Domain)\$($d.User)" }
+    }
+    return "$env:USERDOMAIN\$env:USERNAME"
+}
+function CopiasForaDoDisco {
+    Titulo 'Cópias noutra pasta'
+    Nota "A app faz uma cópia por dia em $(Join-Path $Base 'copias')."
+    Nota 'Se o disco avariar, essa cópia perde-se também. Indica uma pasta do OneDrive ou do Google Drive.'
+    $ficheiro = Join-Path $Base 'bin/copias.txt'
+    $atual = ''
+    if (Test-Path $ficheiro) { $atual = (Get-Content $ficheiro -Raw -Encoding UTF8).Trim() }
+    elseif ($env:OneDrive) { $atual = Join-Path $env:OneDrive 'Copias da app de marcacoes' }
+    Nota 'As cópias têm dados dos alunos: não uses uma pasta partilhada com outras pessoas.'
+    $destino = (Perguntar 'Pasta (escreve "nao" para não ter)' $atual).Trim('"').TrimEnd('\')
+    if (-not $destino -or $destino -match '^n[aã]o$') {
+        if (Get-ScheduledTask -TaskName $TarefaCopias -ErrorAction SilentlyContinue) { Unregister-ScheduledTask -TaskName $TarefaCopias -Confirm:$false }
+        if (Test-Path $ficheiro) { Remove-Item $ficheiro }
+        Aviso 'Sem cópias fora deste disco.'
+        return
+    }
+    if ($destino -notmatch '^([A-Za-z]:\\|\\\\)[^"%]+$') { Aviso 'O caminho tem de ser completo, por exemplo C:\Users\nome\OneDrive\Copias. Não ficou configurado.'; return }
+
+    $utilizador = UtilizadorDoEcra
+    $origemCopias = Join-Path $Base 'copias'
+    Permissoes $origemCopias "${utilizador}:(OI)(CI)RX"
+    # Apaga da pasta externa as cópias com mais de 90 dias, mas deixa sempre as 30 mais recentes.
+    $limpar = "Get-ChildItem -LiteralPath '$($destino.Replace("'", "''"))' -Filter 'estudio-*.db' | Where-Object { `$_.Name -match '^estudio-\d{4}-\d{2}-\d{2}\.db`$' } | Sort-Object Name -Descending | Select-Object -Skip 30 | Where-Object { `$_.LastWriteTime -lt (Get-Date).AddDays(-90) } | Remove-Item"
+    $limpeza = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -NonInteractive -WindowStyle Hidden -Command `"$limpar`""
+    # O robocopy fica em último lugar, porque é o resultado dele que é verificado em baixo.
+    $acao = New-ScheduledTaskAction -Execute 'robocopy.exe' -Argument "`"$origemCopias`" `"$destino`" estudio-*.db /XO /FFT /R:2 /W:5 /NP"
+    $quando = @(
+        (New-ScheduledTaskTrigger -AtLogOn -User $utilizador),
+        (New-ScheduledTaskTrigger -Daily -At '13:00')
+    )
+    $def = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -StartWhenAvailable
+    $quem = New-ScheduledTaskPrincipal -UserId $utilizador -LogonType Interactive
+    Register-ScheduledTask -TaskName $TarefaCopias -Action $limpeza, $acao -Trigger $quando -Settings $def -Principal $quem -Force | Out-Null
+    [IO.File]::WriteAllText($ficheiro, $destino, (New-Object Text.UTF8Encoding($false)))
+
+    Start-ScheduledTask -TaskName $TarefaCopias
+    # 267011 quer dizer que a tarefa ainda não começou.
+    $res = 267011
+    for ($i = 0; $i -lt 45; $i++) {
+        Start-Sleep -Seconds 1
+        $estado = [string](Get-ScheduledTask -TaskName $TarefaCopias).State
+        $res = (Get-ScheduledTaskInfo -TaskName $TarefaCopias).LastTaskResult
+        if ($estado -eq 'Ready' -and $res -ne 267011) { break }
+    }
+    # O robocopy devolve 0 a 7 quando corre bem.
+    if ($res -ge 0 -and $res -lt 8) { Nota "Primeira cópia feita em $destino." }
+    elseif ($res -eq 267011) { Aviso "A primeira cópia ainda não correu. Volta a tentar às 13h e quando $utilizador entrar no Windows." }
+    else { Aviso "A cópia para $destino não funcionou (código $res). Confirma a pasta e tenta de novo." }
+}
+function RecuperarCopia($cfg) {
+    Titulo 'Recuperar uma cópia de segurança'
+    Nota 'Troca todos os dados da app pelos da cópia: contas, aulas, marcações e packs.'
+    Nota "As cópias diárias deste computador estão em $(Join-Path $Base 'copias')."
+    $f = (Perguntar 'Caminho do ficheiro (Enter para voltar)' '').Trim('"')
+    if (-not $f) { return }
+    if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { throw 'Não encontrei esse ficheiro.' }
+    $s = [IO.File]::OpenRead((Resolve-Path -LiteralPath $f).ProviderPath)
+    try { $inicio = New-Object byte[] 15; $s.Read($inicio, 0, 15) | Out-Null } finally { $s.Dispose() }
+    if ([Text.Encoding]::ASCII.GetString($inicio) -ne 'SQLite format 3') { throw 'Esse ficheiro não é uma cópia da app.' }
+    if ((Perguntar 'Escreve SIM para trocar os dados' '') -ne 'sim') { Nota 'Não mexi em nada.'; return }
+
+    $dados = Join-Path $Base 'data'; $antes = Join-Path $Base "copias/antes-de-recuperar-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
+    PararApp
+    New-Item -ItemType Directory -Path $antes | Out-Null
+    Copy-Item (Join-Path $dados 'estudio.db*') $antes
+    Remove-Item (Join-Path $dados 'estudio.db*') -Force
+    Copy-Item -LiteralPath $f -Destination (Join-Path $dados 'estudio.db')
+    if (ArrancarApp $cfg['PORT']) { Nota "Dados recuperados. Os que estavam antes ficaram em $antes."; return }
+    PararApp
+    Remove-Item (Join-Path $dados 'estudio.db*') -Force
+    Copy-Item (Join-Path $antes 'estudio.db*') $dados
+    ArrancarApp $cfg['PORT'] | Out-Null
+    throw 'A app não arrancou com essa cópia. Voltei a pôr os dados que estavam.'
+}
+function MenuConfigurar {
+    if (-not (Test-Path (Join-Path $Base 'app'))) { throw 'A app ainda não está instalada. Corre primeiro o INSTALAR.' }
+    $trinco = Trancar
+    try {
+        Reparar
+        while ($true) {
+            $cfg = LerEnv (Join-Path $Base '.env')
+            $copias = Join-Path $Base 'bin/copias.txt'
+            Titulo 'O que queres configurar?'
+            Nota "1  Nome do estúdio: $($cfg['STUDIO_NAME'])"
+            Nota "2  Endereço na internet: $(if ($cfg['APP_URL']) { $cfg['APP_URL'] } else { 'por configurar' })"
+            Nota "3  Email: $(if ($cfg['MAIL_FROM']) { $cfg['MAIL_FROM'] } else { 'por configurar' })"
+            Nota "4  Cópias noutra pasta: $(if (Test-Path $copias) { (Get-Content $copias -Raw -Encoding UTF8).Trim() } else { 'por configurar' })"
+            Nota '5  Recuperar uma cópia de segurança'
+            $r = Perguntar 'Escreve o número (Enter para fechar)' ''
+            if (-not $r) { return }
+            try {
+                switch ($r) {
+                    '1' { MudarNome $cfg }
+                    '2' { MudarEndereco $cfg }
+                    '3' { MudarEmail $cfg }
+                    '4' { CopiasForaDoDisco }
+                    '5' { RecuperarCopia $cfg }
+                    default { Aviso 'Escreve um número de 1 a 5.' }
+                }
+            } catch { Aviso $_.Exception.Message }
+        }
+    } finally { $trinco.Dispose() }
+}
+
 function Principal {
     $script:Trinco = $null
     try { Instalar } finally { if ($script:Trinco) { $script:Trinco.Dispose() } }
@@ -493,23 +599,12 @@ function Instalar {
     PrepararCodigo
 
     $cfg = LerEnv $ficheiroEnv
-    $mailNovo = Configurar $cfg
+    PrepararConfig $cfg
     $porta = $cfg['PORT']
     GravarEnv "$ficheiroEnv.novo" $cfg
     [IO.File]::WriteAllText((Join-Path $Base 'bin/porta.txt'), "$porta`r`n")
-
     Push-Location $Base
-    try {
-        RecuperarCopia
-        CriarAdministracao
-        if ($mailNovo) {
-            Nota "A enviar um email de teste para $mailNovo..."
-            foreach ($k in 'SMTP_URL', 'MAIL_FROM', 'STUDIO_NAME') { [Environment]::SetEnvironmentVariable($k, $cfg[$k]) }
-            $c = CorrerNode @((Join-Path $script:Novo 'scripts/email-teste.js'), $mailNovo)
-            foreach ($k in 'SMTP_URL', 'MAIL_FROM', 'STUDIO_NAME') { [Environment]::SetEnvironmentVariable($k, $null) }
-            if ($c -ne 0) { Aviso 'O email não funcionou. A app arranca na mesma; corre isto de novo para corrigir.' }
-        }
-    } finally { Pop-Location }
+    try { CriarAdministracao } finally { Pop-Location }
 
     Titulo 'A arrancar a app'
     EscolherVersao
@@ -524,16 +619,17 @@ function Instalar {
     if ($ambiente) {
         [IO.File]::WriteAllText((Join-Path $ambiente 'App de marcacoes.url'), "[InternetShortcut]`r`nURL=http://localhost:$porta/`r`n")
         Copy-Item (Join-Path $Origem 'windows/ENDERECO-DE-TESTE.bat') (Join-Path $ambiente 'Testar no telemovel.bat') -Force
+        Copy-Item (Join-Path $Origem 'windows/CONFIGURAR.bat') (Join-Path $ambiente 'Configurar a app.bat') -Force
     }
 
-    CopiasForaDoDisco
-    # A app já funciona: um problema no túnel não deve parecer uma instalação falhada.
-    try { InstalarTunel $porta } catch { Aviso "O túnel não ficou pronto: $($_.Exception.Message)" }
+    # A app já funciona: um problema aqui não deve parecer uma instalação falhada.
+    try { InstalarCloudflared } catch { Aviso "O cloudflared não ficou pronto: $($_.Exception.Message)" }
 
     Titulo 'Pronto'
-    Nota "Neste computador: http://localhost:$porta (atalho no ambiente de trabalho)"
-    if ($cfg['APP_URL']) { Nota "Para os alunos: $($cfg['APP_URL'])" }
-    else { Nota 'Para experimentar no telemóvel: abre "Testar no telemovel", no ambiente de trabalho' }
+    Nota 'No ambiente de trabalho tens agora:'
+    Nota "- App de marcacoes: abre a app (http://localhost:$porta)"
+    Nota '- Testar no telemovel: dá-te um link para experimentares'
+    Nota '- Configurar a app: endereço para os alunos, email e cópias de segurança'
 }
 
 if ($MyInvocation.InvocationName -ne '.') {
@@ -542,6 +638,6 @@ if ($MyInvocation.InvocationName -ne '.') {
         if ((Test-Path $registo) -and (Get-Item $registo).Length -gt 1MB) { Remove-Item $registo }
         Start-Transcript $registo -Append | Out-Null
     }
-    try { if ($Atualizar) { AtualizarSozinho } else { Principal }; exit 0 }
+    try { if ($Atualizar) { AtualizarSozinho } elseif ($Configurar) { MenuConfigurar } else { Principal }; exit 0 }
     catch { Write-Host "`nERRO: $($_.Exception.Message)" -ForegroundColor Red; exit 1 }
 }

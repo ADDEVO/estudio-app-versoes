@@ -17,6 +17,13 @@ function Verificar($nome, [scriptblock]$teste) {
     try { $ok = [bool](& $teste) } catch { $ok = $false; Write-Host $_.Exception.Message }
     if ($ok) { Write-Host "ok    $nome" -ForegroundColor Green } else { Write-Host "FALHA $nome" -ForegroundColor Red; $script:falhas++ }
 }
+# Escolhe opções no menu "Configurar a app". Uma pergunta a mais ou a menos dá erro.
+function Menu([string[]]$escritas, [string[]]$escondidas = @()) {
+    $script:respostas = New-Object Collections.Queue (, ($escritas + ''))
+    $script:segredos = New-Object Collections.Queue (, $escondidas)
+    MenuConfigurar
+    if ($script:respostas.Count) { throw "Ficaram respostas por usar: $($script:respostas.Count)" }
+}
 function Entrar {
     $porta = (Get-Content "$base\bin\porta.txt").Trim()
     $r = Invoke-WebRequest "http://127.0.0.1:$porta/entrar" -Method Post -Body @{ email = 'teste@example.com'; password = 'segredo-de-teste' } -UseBasicParsing -MaximumRedirection 0 -ErrorAction SilentlyContinue
@@ -70,7 +77,7 @@ function Noite {
 
 Write-Host '##### INSTALAR'
 . "$raiz\windows\instalar.ps1" -Origem $raiz -Versoes $versoes
-$script:respostas = New-Object Collections.Queue (, @("Estúdio d'Ação", '', '', '', 'teste@example.com', $copias, ''))
+$script:respostas = New-Object Collections.Queue (, @("Estúdio d'Ação", 'teste@example.com'))
 $script:segredos = New-Object Collections.Queue (, @('segredo-de-teste', 'segredo-de-teste'))
 Principal
 Verificar 'entra com a conta de administração' { Entrar }
@@ -86,8 +93,29 @@ Verificar 'tarefa sem limite de tempo, com arranque automático e repetição' {
     $x = [xml](Export-ScheduledTask -TaskName 'EstudioApp')
     $x.Task.Settings.ExecutionTimeLimit -eq 'PT0S' -and $x.Task.Triggers.BootTrigger -ne $null -and $x.Task.Triggers.TimeTrigger.Repetition.Interval -eq 'PT5M' -and -not $x.Task.Triggers.TimeTrigger.Repetition.Duration
 }
-Verificar 'atalhos no ambiente de trabalho' { $d = [Environment]::GetFolderPath('CommonDesktopDirectory'); (Test-Path "$d\App de marcacoes.url") -and (Test-Path "$d\Testar no telemovel.bat") }
+Verificar 'atalhos no ambiente de trabalho' { $d = [Environment]::GetFolderPath('CommonDesktopDirectory'); (Test-Path "$d\App de marcacoes.url") -and (Test-Path "$d\Testar no telemovel.bat") -and (Test-Path "$d\Configurar a app.bat") }
 Verificar 'cloudflared instalado' { & "$base\bin\cloudflared.exe" --version | Out-Host; $LASTEXITCODE -eq 0 }
+
+Write-Host '##### CONFIGURAR'
+function Pagina { $r = Invoke-WebRequest "http://127.0.0.1:$((Get-Content "$base\bin\porta.txt").Trim())/" -UseBasicParsing; [Text.Encoding]::UTF8.GetString($r.RawContentStream.ToArray()) }
+Verificar 'o ficheiro instalado abre o menu' { $t = cmd /c "echo.| powershell -NoProfile -ExecutionPolicy Bypass -File `"$base\bin\instalar.ps1`" -Configurar" | Out-String; $LASTEXITCODE -eq 0 -and $t -match 'O que queres configurar' }
+Menu '1', 'Estúdio Novo'
+Verificar 'muda o nome do estúdio' { (Pagina) -match 'Estúdio Novo' -and (Entrar) }
+Menu '2', 'marcacoes.example.com/abc', 'marcacoes.example.com', ''
+Verificar 'muda o endereço' { (LerEnv "$base\.env")['APP_URL'] -eq 'https://marcacoes.example.com' -and (Entrar) }
+$antes = Get-Content "$base\.env" -Raw
+Menu '3', 'teste@example.com' 'errada'
+Verificar 'um email que não funciona não é gravado' { (Get-Content "$base\.env" -Raw) -eq $antes }
+Verificar 'o Gmail responde e recusa uma palavra-passe errada' { try { EntrarNoGmail 'conta.de.teste.inexistente@gmail.com' 'abcdabcdabcdabcd'; $false } catch { Write-Host $_; "$_" -match 'não aceitou o endereço' } }
+$copia = (Get-ChildItem "$base\copias\estudio-*.db")[0].FullName
+Menu '5', "$raiz\package.json", '5', $copia, 'nao'
+Verificar 'não recupera um ficheiro que não é uma cópia, nem sem confirmação' { @(Get-ChildItem "$base\copias\antes-de-recuperar-*").Count -eq 0 }
+Menu '5', $copia, 'SIM'
+Verificar 'recupera uma cópia e guarda os dados anteriores' { @(Get-ChildItem "$base\copias\antes-de-recuperar-*\estudio.db").Count -eq 1 -and (Invoke-WebRequest "http://127.0.0.1:$((Get-Content "$base\bin\porta.txt").Trim())/saude" -UseBasicParsing).StatusCode -eq 200 }
+# A cópia do dia foi feita no arranque; se ainda não tinha a conta de administração, voltam os dados anteriores.
+if (-not (Entrar)) { Menu '5', (Get-ChildItem "$base\copias\antes-de-recuperar-*\estudio.db")[0].FullName, 'SIM' }
+Verificar 'a conta de administração continua a entrar' { Entrar }
+Menu '4', $copias
 $info = Get-ScheduledTaskInfo -TaskName 'EstudioApp - Copias'
 Write-Host "Cópia externa: resultado $($info.LastTaskResult), ficheiros $(@(Get-ChildItem $copias -ErrorAction SilentlyContinue).Count) (precisa de uma sessão aberta no Windows)"
 $limpeza, $t = (Get-ScheduledTask -TaskName 'EstudioApp - Copias').Actions
@@ -104,9 +132,10 @@ Verificar 'limpeza das cópias com mais de 90 dias' {
 
 Write-Host '##### ATUALIZAR'
 $antes = (ProcessoDaApp).ProcessId
-$script:respostas = New-Object Collections.Queue (, @('', '', '', 'nao', ''))
+$script:respostas = New-Object Collections.Queue   # atualizar não pode perguntar nada
 Principal
-Verificar 'atualizou e manteve os dados' { (Entrar) -and (ProcessoDaApp).ProcessId -ne $antes -and -not (Test-Path "$base\app.velho") }
+Verificar 'atualizou sem perguntas e manteve os dados' { (Entrar) -and (Pagina) -match 'Estúdio Novo' -and (ProcessoDaApp).ProcessId -ne $antes -and -not (Test-Path "$base\app.velho") }
+Menu '4', 'nao'
 Verificar 'desligou a cópia externa' { -not (Get-ScheduledTask -TaskName 'EstudioApp - Copias' -ErrorAction SilentlyContinue) }
 
 Write-Host '##### ATUALIZAR SOZINHA'
@@ -166,7 +195,6 @@ Get-Content "$base\atualizar.log" -Encoding UTF8 | Where-Object { $_ -match '^  
 
 Write-Host '##### ZIP ANTIGO'
 FingirVersao ($n + 5)
-$script:respostas = New-Object Collections.Queue (, @('', '', '', 'nao', ''))
 Principal
 Verificar 'um zip antigo não troca uma versão mais recente' { (Instalada) -eq $n + 5 -and (Entrar) }
 FingirVersao $n
@@ -178,7 +206,6 @@ foreach ($f in 'src', 'public', 'scripts', 'windows', 'package.json', 'package-l
 Add-Content "$mau\src\app.js" 'throw new Error("avaria de teste");'
 . "$mau\windows\instalar.ps1" -Origem $mau -Versoes $versoes
 Remove-Item "$sitio\latest\download\versao.json"
-$script:respostas = New-Object Collections.Queue (, @('Outro nome', '', ''))
 $erro = ''
 try { Principal } catch { $erro = $_.Exception.Message; Write-Host $erro }
 Verificar 'repôs a versão anterior' { $erro -match 'anterior, que está a funcionar' -and (Entrar) }

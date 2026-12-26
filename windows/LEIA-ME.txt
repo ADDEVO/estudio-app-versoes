@@ -30,7 +30,8 @@
    Pode não estar disponível em contas Google de empresa.
 
    Sem email configurado, a app funciona, mas não envia avisos nem lembretes. Se alguém se
-   esquecer da palavra-passe, a administração cria um link na página do aluno.
+   esquecer da palavra-passe, a administração cria um link na página do aluno. Se fores tu a
+   esquecer-te da tua, abre "Configurar a app", opção 7: mostra o teu email e deixa-te escolher outra.
 
    SMS: para lembrar os alunos por SMS, 24 horas antes da aula, cria uma conta em https://www.twilio.com,
    carrega saldo e abre "Configurar a app", opção 6. Cada SMS é pago à Twilio. Uma conta de

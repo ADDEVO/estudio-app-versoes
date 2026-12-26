@@ -1,6 +1,7 @@
 import { kind } from './logic.js';
 import { avatar, bigSpring, calendar, check, field, hidden, html, icon, num, parts, post, pwNew, spring, studio } from './ui.js';
 import { myPlan, passCard, passNote } from './views-packs.js';
+import { offerCard, usualCard, weekCard } from './views-ritmo.js';
 import { fmtDate, fmtDay, hour, minutes, now, today } from './time.js';
 
 // ---------- Entrada ----------
@@ -40,22 +41,25 @@ const ATT = { realizada: ['Realizada', 'bom'], faltou: ['Falta', 'mau'] };
 export const chip = (b) => { const [t, c] = ATT[b.attendance] || STATUS[b.status]; return html`<span class="estado ${c}">${t}</span>`; };
 
 const mineLabel = { confirmada: ['Marcada', 'bom'], pendente: ['Por confirmar', 'espera'], espera: ['Em espera', 'espera'] };
-const row = (c) => html`<a class="aula" href="/aulas/${c.id}"><span class="hora">${hour(c.starts)}<small>${minutes(c.starts, c.ends)} min</small></span>${tile(c)}
-<span class="info"><b>${name(c)}</b><span>${c.title && `${kind(c)} · `}${c.instructor}</span>${seats(c)}</span>
-${c.mine ? html`<span class="estado ${mineLabel[c.mine][1]}">${mineLabel[c.mine][0]}</span>` : free(c) > 0 ? html`<span class="acao">Marcar</span>` : html`<span class="acao leve">Entrar na lista</span>`}</a>`;
+// `quick`: pode marcar-se logo aqui, sem passar pela página da aula.
+const row = (c, fresh = 0) => html`<div class="aula cartao ${c.modality} ${c.mine || ''} ${c.id === fresh ? 'nova' : ''}"><a class="alvo" href="/aulas/${c.id}"><span class="hora">${hour(c.starts)}<small>${minutes(c.starts, c.ends)} min</small></span>${tile(c)}
+<span class="info"><b>${name(c)}</b><span>${c.title && `${kind(c)} · `}${c.instructor}</span>${c.done ? '' : seats(c)}</span></a>
+${c.done ? html`<span class="estado bom">Treino feito</span>` : c.mine ? html`<span class="estado ${mineLabel[c.mine][1]}">${mineLabel[c.mine][0]}</span>` : c.quick ? post(`/aulas/${c.id}/marcar`, 'Marcar', 'mini', hidden('volta', '1'))
+    : html`<a class="acao ${free(c) > 0 ? '' : 'leve'}" href="/aulas/${c.id}">${free(c) > 0 ? 'Marcar' : 'Entrar na lista'}</a>`}</div>`;
 
-export function schedulePage({ month, day, days, list, next, modality, format, kinds, needPass }) {
+export function schedulePage({ month, day, days, list, next, modality, format, kinds, needPass, first, fresh, rhythm, usual, offer, rule }) {
   const q = (mo, fo) => `${mo ? `&modalidade=${mo}` : ''}${fo ? `&tipo=${fo}` : ''}`;
   const filter = (label, mo, fo) => html`<a class="filtro" data-troca ${mo === modality && fo === format ? html`aria-current="true"` : ''} href="/horario?${q(mo, fo).slice(1)}">${label}</a>`;
   const short = { pilates: 'Pilates', pt: 'Treino' };
-  return html`<h1>Marcar aula</h1>
+  return html`<h1>Calendário</h1>
+${weekCard(rhythm)}${usualCard(usual, row)}
 ${needPass && html`<p class="nota espera">${icon('packs')}<span>Para marcar, precisas de um pack ou mensalidade. <a href="/packs">Ver packs</a></span></p>`}
 ${kinds.length > 1 && html`<div class="filtros" role="group" aria-label="Tipo de aula">${filter('Todas', '', '')}${kinds.map((k) => filter(`${short[k.modality]} ${k.format === 'grupo' ? 'em grupo' : 'individual'}`, k.modality, k.format))}</div>`}
-<div class="marcar">${calendar({ base: '/horario', query: q(modality, format), month, day, days, min: today().slice(0, 7), legend: 'aluno' })}
+<div class="marcar">${calendar({ base: '/horario', query: q(modality, format), month, day, days, min: first, legend: 'aluno' })}
 <section class="lista" aria-live="polite">${day ? html`<h2>${fmtDay(day)}</h2>` : ''}
-${list.length ? html`${parts(list).map(([part, l]) => html`<h3>${part}</h3>${l.map(row)}`)}${next && html`<a class="seguinte" data-troca href="/horario?dia=${next.slice(0, 10)}${q(modality, format)}">Mais vagas: ${fmtDay(next)}${icon('direita')}</a>`}`
+${list.length ? html`${parts(list).map(([part, l]) => html`<h3>${part}</h3>${l.map((c) => row(c, fresh))}`)}${list.some((c) => c.quick) && html`<p class="fino regra">${rule}</p>`}${next && html`<a class="seguinte" data-troca href="/horario?dia=${next.slice(0, 10)}${q(modality, format)}">Mais vagas: ${fmtDay(next)}${icon('direita')}</a>`}`
     : html`<div class="nada"><p>${day ? 'Não há aulas abertas neste dia.' : 'Não há aulas abertas neste mês.'}</p>
-${next ? html`<a class="btn" data-troca href="/horario?dia=${next.slice(0, 10)}${q(modality, format)}">Ver ${fmtDay(next)}</a>` : html`<p>O estúdio ainda não abriu novas aulas. Volta a ver em breve.</p>`}</div>`}</section></div>`;
+${next ? html`<a class="btn" data-troca href="/horario?dia=${next.slice(0, 10)}${q(modality, format)}">Ver ${fmtDay(next)}</a>` : html`<p>O estúdio ainda não abriu novas aulas. Volta a ver em breve.</p>`}</div>`}${offerCard(offer)}</section></div>`;
 }
 
 export function classDetailPage({ c, position, clash, canCancel, deadline, s, pass, usedPass }) {
@@ -90,15 +94,14 @@ ${s.address && html`<h2>Onde</h2><p class="linha">${icon('local')}<a href="https
 const mineRow = (b, extra = '') => html`<div class="aula"><a class="alvo" href="/aulas/${b.class_id}"><span class="data"><b>${Number(b.starts.slice(8, 10))}</b>${fmtDate(b.starts).split(' de ')[1].slice(0, 3)}</span>
 <span class="info"><b>${name(b)}</b><span>${hour(b.starts)} · ${b.instructor}</span></span></a>${b.attendance || b.starts > now() ? chip(b) : html`<span class="estado">Por registar</span>`}${extra}</div>`;
 
-export function homePage({ user, next, open, month, total, s, passes }) {
+export function homePage({ user, next, open, rhythm, s, passes, offer }) {
   return html`<h1>Olá, ${user.name.split(' ')[0]}</h1><div class="inicio">
 ${next ? html`<a class="proxima" href="/aulas/${next.class_id}">${bigSpring()}<span class="rot">${next.starts.startsWith(today()) ? 'Hoje' : 'A tua próxima aula'}</span>
 <b>${fmtDay(next.starts)}</b><span class="g">${hour(next.starts)}</span><span>${name(next)} com ${next.instructor}</span>${next.status !== 'confirmada' && html`<span class="estado espera">Por confirmar</span>`}</a>`
     : html`<section class="proxima">${bigSpring()}<span class="rot">Sem aulas marcadas</span><b>Quando é o próximo treino?</b><a class="btn branco" href="/horario">Ver calendário</a></section>`}
-<section class="painel mes"><h2>Este mês</h2><p class="num">${month}<span>${month === 1 ? 'treino realizado' : 'treinos realizados'}</span></p>
-${month > 0 && spring(Math.min(month, 16), Math.min(month, 16))}<p class="fino">${total} no total. <a href="/minhas?ver=historico">Ver histórico</a></p></section>
+${weekCard(rhythm)}
 ${passes.length > 0 ? html`<section class="abertas"><header><h2>O teu plano</h2><a href="/packs">Ver tudo</a></header><div class="passes">${passes.map(passCard)}</div></section>`
-    : s.packs && html`<section class="abertas"><header><h2>O teu plano</h2><a href="/packs">Ver planos</a></header><p class="nada">Ainda não tens nenhum plano ou pack ativo.</p></section>`}
+    : offer ? html`<div class="abertas">${offerCard(offer)}</div>` : s.packs && html`<section class="abertas"><header><h2>O teu plano</h2><a href="/packs">Ver planos</a></header><p class="nada">Ainda não tens nenhum plano ou pack ativo.</p></section>`}
 <section class="abertas"><header><h2>Próximas vagas</h2><a href="/horario">Calendário</a></header>
 ${open.length ? open.map((c) => html`<a class="aula" href="/aulas/${c.id}"><span class="data"><b>${Number(c.starts.slice(8, 10))}</b>${fmtDate(c.starts).split(' de ')[1].slice(0, 3)}</span>
 <span class="info"><b>${name(c)}</b><span>${hour(c.starts)} · ${c.instructor}</span>${seats(c)}</span><span class="acao">Marcar</span></a>`) : html`<p class="nada">Neste momento não há vagas. ${s.phone && `Fala com o estúdio: ${s.phone}.`}</p>`}</section></div>`;

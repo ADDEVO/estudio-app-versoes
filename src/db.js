@@ -131,6 +131,7 @@ export function openDb(path = dbPath()) {
   add('users', 'plan_id', 'INTEGER REFERENCES plans(id)');
   add('users', 'plan_price', 'INTEGER');
   add('users', 'plan_from', 'TEXT');
+  add('users', 'goal', 'INTEGER');
   // people: número máximo de pessoas por aula. month: mês de uma mensalidade que se renova.
   for (const t of ['plans', 'passes']) { add(t, 'people', 'INTEGER'); add(t, 'rules', `TEXT NOT NULL DEFAULT ''`); }
   add('passes', 'month', 'TEXT');

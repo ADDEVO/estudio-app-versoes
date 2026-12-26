@@ -10,6 +10,7 @@ import * as V from './views.js';
 import * as E from './views-equipa.js';
 import * as K from './views-packs.js';
 import * as C from './views-semana.js';
+import { makeRhythm } from './ritmo.js';
 import { updates, version } from './versao.js';
 
 const DAYS30 = 30 * 864e5;
@@ -188,7 +189,8 @@ export function makeApp(db, mailer, { sms = false } = {}) {
       : res.page('Sem acesso', V.messagePage('Sem acesso', 'A tua conta não tem acesso a esta página.'), 403);
   const student = need('aluno'), staff = need('professor', 'admin'), admin = need('admin');
   const attempt = (res, to, fn) => {
-    try { res.go(to, fn()); } catch (e) { res.go(to, back(e).text, false); }
+    // `fn` devolve o texto do aviso ou, para ir a outra página, { to, text }.
+    try { const r = fn(); res.go(r?.to || to, r?.text ?? r); } catch (e) { res.go(to, back(e).text, false); }
   };
 
   const TAKEN = `(SELECT count(*) FROM bookings b WHERE b.class_id=c.id AND b.status IN ('pendente','confirmada')) taken`;
@@ -198,16 +200,21 @@ export function makeApp(db, mailer, { sms = false } = {}) {
   const stats = (id) => ({ month: count(id, DONE, today().slice(0, 7)), total: count(id, DONE), missed: count(id, `b.attendance='faltou'`) });
   const hasRoom = (c) => !c.mine && c.taken < c.capacity;
 
+  const R = makeRhythm(L);
+
   app.get('/inicio', student, (req, res) => {
     const id = req.user.id, t = now();
     const next = L.one(`SELECT c.*, b.id, b.class_id, b.status, u.name instructor FROM bookings b JOIN classes c ON c.id=b.class_id JOIN users u ON u.id=c.instructor_id
       WHERE b.user_id=? AND b.status IN ('confirmada','pendente') AND c.ends>? ORDER BY c.starts LIMIT 1`, id, t);
     const open = L.all(`SELECT * FROM (SELECT c.*, u.name instructor, ${TAKEN}, ${MINE} FROM classes c JOIN users u ON u.id=c.instructor_id
       WHERE c.cancelled=0 AND c.starts>?) WHERE mine IS NULL AND taken<capacity ORDER BY starts LIMIT 4`, id, t);
-    res.page('Início', V.homePage({ user: req.user, next, open, ...stats(id), s: L.settings(), passes: L.passes('p.user_id=?', id).filter((p) => ['ativo', 'gasto'].includes(p.state)) }));
+    const passes = L.passes('p.user_id=?', id);
+    res.page('Início', V.homePage({ user: req.user, next, open, rhythm: R.rhythm(req.user), offer: R.offer(req.user, passes), s: L.settings(), passes: passes.filter((p) => ['ativo', 'gasto'].includes(p.state)) }));
   });
 
-  // Calendário do aluno: só mostra aulas abertas pelo estúdio que ainda não começaram.
+  app.post('/objetivo', student, (req, res) => attempt(res, '/horario', () => { R.setGoal(req.user.id, req.body.objetivo); return 'Objetivo guardado.'; }));
+
+  // Calendário do cliente: as aulas abertas que ainda não começaram e os treinos que já fez.
   app.get('/horario', student, (req, res) => {
     const id = req.user.id, t = now();
     const modality = Object.hasOwn(MODALITY, req.query.modalidade ?? '') ? req.query.modalidade : '';
@@ -231,11 +238,22 @@ export function makeApp(db, mailer, { sms = false } = {}) {
       if (c.mine === 'confirmada' || c.mine === 'pendente') d.mine = true;
     }
     const inMonth = Object.keys(days).filter((d) => d.startsWith(month));
-    const day = asked || inMonth.find((d) => days[d].open) || inMonth[0] || '';
+    const trained = L.all(`SELECT c.*, u.name instructor, 1 done FROM bookings b JOIN classes c ON c.id=b.class_id JOIN users u ON u.id=c.instructor_id
+      WHERE b.user_id=? AND b.status='confirmada' AND c.cancelled=0 AND ${DONE} AND c.starts>=? AND c.starts<? ORDER BY c.starts`, id, ...gridOf(month));
+    const day = asked || inMonth.find((d) => days[d].open) || inMonth[0] || trained.findLast((c) => c.starts.startsWith(month))?.starts.slice(0, 10) || '';
+    for (const c of trained) (days[c.starts.slice(0, 10)] ||= { open: 0, mine: false, total: 0 }).done = true;
+    // Só se marca com um toque quando não há nada a decidir: dentro do prazo, sem outra aula a essa hora e com a aula incluída no plano.
+    const s = L.settings(), passes = L.passes('p.user_id=?', id);
+    const quick = (c) => ({ ...c, quick: hasRoom(c) && req.user.active && L.deadline(c) > t && !L.clash(id, c) && (!s.packs || !!L.check(id, c).pass) });
+    const habit = !asked && !modality && !format && R.usual(id);
+    const old = L.one(`SELECT min(c.starts) x FROM bookings b JOIN classes c ON c.id=b.class_id WHERE b.user_id=? AND ${DONE}`, id).x;
     // Próximo dia com vagas depois do que está a ser visto.
     const next = upcoming(addDays(day || `${month}-01`, day ? 1 : 0)) || (items.some((c) => c.starts.startsWith(day || '-')) ? undefined : upcoming(''));
-    res.page('Marcar aula', V.schedulePage({ month, day, days, modality, format, next, list: items.filter((c) => c.starts.startsWith(day || '-')),
-      needPass: L.settings().requirePass && !L.passes('p.user_id=?', id).some((p) => ['ativo', 'futuro'].includes(p.state)),
+    res.page('Calendário', V.schedulePage({ month, day, days, modality, format, next, list: [...trained, ...items].filter((c) => c.starts.startsWith(day || '-')).map((c) => c.done ? c : quick(c)),
+      first: [old, t].filter(Boolean).sort()[0].slice(0, 7), fresh: Number(req.query.nova) || 0, rhythm: R.rhythm(req.user), offer: R.offer(req.user, passes),
+      usual: habit && quick(L.one(`SELECT c.*, u.name instructor, ${TAKEN} FROM classes c JOIN users u ON u.id=c.instructor_id WHERE c.id=?`, habit)),
+      rule: s.cancelHours ? `Podes cancelar sem problema até ${s.cancelHours} ${s.cancelHours === 1 ? 'hora' : 'horas'} antes.` : 'Podes cancelar até a aula começar.',
+      needPass: s.requirePass && !passes.some((p) => ['ativo', 'futuro'].includes(p.state)),
       kinds: L.all('SELECT DISTINCT modality, format FROM classes WHERE cancelled=0 AND starts>? ORDER BY modality, format', t) }));
   });
 
@@ -259,9 +277,13 @@ export function makeApp(db, mailer, { sms = false } = {}) {
     res.set('Content-Disposition', 'attachment; filename="aula.ics"').type('text/calendar; charset=utf-8')
       .send(ics(c, { studio: studio(), address: L.settings().address, url: `${appUrl()}/aulas/${c.id}` }));
   });
-  app.post('/aulas/:id/marcar', student, (req, res) => attempt(res, `/aulas/${Number(req.params.id)}`, () => ({
-    confirmada: 'Marcação confirmada.', pendente: 'Pedido enviado. O estúdio vai confirmar.', espera: 'Entraste na lista de espera.',
-  })[L.book(Number(req.params.id), req.user.id)]));
+  app.post('/aulas/:id/marcar', student, (req, res) => {
+    const id = Number(req.params.id);
+    attempt(res, `/aulas/${id}`, () => {
+      const status = L.book(id, req.user.id), text = { confirmada: 'Está marcado! Até já.', pendente: 'Pedido enviado. O estúdio vai confirmar.', espera: 'Entraste na lista de espera.' }[status];
+      return req.body.volta ? { to: `/horario?dia=${L.one('SELECT starts FROM classes WHERE id=?', id).starts.slice(0, 10)}&nova=${id}`, text } : text;
+    });
+  });
 
   app.get('/minhas', student, (req, res) => {
     const tab = req.query.ver === 'historico' ? 'historico' : '';
@@ -329,7 +351,7 @@ export function makeApp(db, mailer, { sms = false } = {}) {
   app.get('/perfil/dados.json', anyone, (req, res) => {
     const u = req.user;
     res.set('Content-Disposition', 'attachment; filename="os-meus-dados.json"').type('json').send(JSON.stringify({
-      numero: u.id, nome: u.name, email: u.email, telemovel: u.phone, apresentacao: u.bio || undefined, conta_criada: u.created_at, politica_de_privacidade_lida: u.privacy_at, lembretes: !!u.reminders,
+      numero: u.id, nome: u.name, email: u.email, telemovel: u.phone, apresentacao: u.bio || undefined, conta_criada: u.created_at, politica_de_privacidade_lida: u.privacy_at, lembretes: !!u.reminders, objetivo_semanal: u.goal || undefined,
       marcacoes: L.all(`SELECT c.starts inicio, c.ends fim, c.modality modalidade, c.format tipo, c.title nome, b.status estado, b.attendance presenca, b.created_at marcada_em
         FROM bookings b JOIN classes c ON c.id=b.class_id WHERE b.user_id=? ORDER BY c.starts`, u.id),
       packs: L.passes('p.user_id=?', u.id).map((p) => ({ nome: p.name, estado: p.state, inicio: p.starts, fim: p.ends, aulas: p.credits, aulas_usadas: p.used, preco_euros: p.price / 100, pago_em: p.paid_on, forma_de_pagamento: p.method })),

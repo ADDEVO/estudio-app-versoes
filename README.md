@@ -43,7 +43,7 @@ Cada computador instala a versão na noite seguinte. Alterações ao próprio in
 
 ## O que tem
 
-- **Alunos:** início com a próxima aula, um só calendário com as aulas abertas, lista de espera com posição, histórico de treinos e perfil (dados, lembretes, email, palavra-passe, descarregar dados, apagar conta).
+- **Clientes:** início com a próxima aula e a semana, objetivo e semanas seguidas a treinar, um só calendário com o histórico e com as aulas abertas, lista de espera com posição, histórico de treinos e perfil (dados, lembretes, email, palavra-passe, descarregar dados, apagar conta).
 - **Instrutores:** calendário da semana só com as suas aulas, criar aulas, presenças e ficha de cada cliente (sem preços).
 - **Administração:** o mesmo para todos os instrutores, clientes ativos e não ativos, planos com preço por pessoa, página de instrutores, mais definições do estúdio (morada, contactos, cor, regras).
 - **Packs e mensalidades:** a administração cria e edita o que vende; o aluno pede na app e o estúdio ativa e regista o pagamento. As aulas são descontadas ao marcar e devolvidas ao cancelar. Não há pagamento online nem faturação.

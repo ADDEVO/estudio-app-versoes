@@ -58,7 +58,7 @@ export const pwNew = html`type="password" required minlength="8" maxlength="200"
 
 export function layout({ user, path = '', title, flash, body, s }) {
   const tabs = !user ? [] : user.role === 'aluno'
-    ? [['/inicio', 'Início', 'inicio'], ['/horario', 'Marcar', 'calendario'], ['/minhas', s.packs ? 'Aulas' : 'As minhas aulas', 'aulas'],
+    ? [['/inicio', 'Início', 'inicio'], ['/horario', 'Calendário', 'calendario'], ['/minhas', s.packs ? 'Aulas' : 'As minhas aulas', 'aulas'],
       ...(s.packs ? [['/packs', 'Plano', 'packs']] : []), ['/perfil', 'Perfil', 'perfil']]
     : [['/equipa/semana', 'Calendário', 'semana'], ['/equipa', 'Dia', 'calendario'], ['/equipa/nova', 'Criar aulas', 'criar', user.role === 'admin' ? 'so-grande' : ''], ['/equipa/alunos', 'Clientes', 'alunos'],
       ...(user.role === 'admin' ? [['/admin/packs', 'Planos', 'packs'], ['/admin/instrutores', 'Instrutores', 'perfil', 'so-grande'], ['/admin', 'Definições', 'definicoes'], ['/perfil', 'Perfil', 'perfil', 'so-grande']] : [['/perfil', 'Perfil', 'perfil']])];
@@ -84,19 +84,21 @@ export function calendar({ base, query = '', month, day, days, min, legend }) {
   const first = `${month}-01`, next = addMonths(month, 1), prev = addMonths(month, -1);
   const cells = [], [from, to] = gridOf(month);
   for (let d = from; d < to; d = addDays(d, 1)) cells.push(d);
+  // Com treinos feitos neste mês, as semanas passadas também ficam à vista no telemóvel.
+  const record = Object.values(days).some((x) => x.done);
   const cell = (d) => {
-    const x = days[d], n = Number(d.slice(8)), now = `${d === today() ? 'hoje' : ''} ${d.startsWith(month) ? '' : 'fora'} ${legend === 'aluno' && d < monday(today()) ? 'passada' : ''}`;
+    const x = days[d], n = Number(d.slice(8)), now = `${d === today() ? 'hoje' : ''} ${d.startsWith(month) ? '' : 'fora'} ${legend === 'aluno' && d < monday(today()) && !record ? 'passada' : ''} ${x?.done ? 'treinou' : x?.mine ? 'marcado' : ''}`;
     if (!x && legend === 'aluno') return html`<span class="dia ${now} vazio">${n}</span>`;
     const what = !x ? 'sem aulas' : legend === 'equipa' ? `${x.total} ${x.total === 1 ? 'aula' : 'aulas'}`
-      : [x.mine && 'já tens aula marcada', x.open ? `${x.open} com vagas` : 'só lista de espera'].filter(Boolean).join(', ');
+      : [x.done && 'treino feito', x.mine && 'já tens aula marcada', x.open ? `${x.open} com vagas` : x.total > 0 && !x.mine && 'só lista de espera'].filter(Boolean).join(', ');
     return html`<a class="dia ${now} ${x ? '' : 'vazio'}" data-troca href="${base}?dia=${d}${query}" aria-label="${fmtDay(d)}, ${what}" ${d === day ? html`aria-current="date"` : ''}>${n}
-<i class="${x?.mine ? 'minha' : x?.open ? 'vaga' : x ? 'cheia' : ''}"></i></a>`;
+<i class="${x?.done ? 'feito' : x?.mine ? 'minha' : x?.open ? 'vaga' : x ? 'cheia' : ''}"></i></a>`;
   };
   const arrow = (m, i, label, off) => off ? html`<span class="seta off">${icon(i)}</span>` : html`<a class="seta" data-troca href="${base}?mes=${m}${query}" aria-label="${label}">${icon(i)}</a>`;
   return html`<section class="cal" aria-label="Calendário"><header><h2>${fmtMonth(first)}</h2>
 ${arrow(prev, 'esquerda', 'Mês anterior', min && prev < min)}${arrow(next, 'direita', 'Mês seguinte')}</header>
 <div class="grelha">${['seg', 'ter', 'qua', 'qui', 'sex', 'sáb', 'dom'].map((d) => html`<b aria-hidden="true">${d}</b>`)}${cells.map(cell)}</div>
-${legend === 'aluno' && html`<p class="legenda"><span><i class="vaga"></i>Com vagas</span><span><i class="cheia"></i>Lista de espera</span><span><i class="minha"></i>Já marcaste</span></p>`}</section>`;
+${legend === 'aluno' && html`<p class="legenda"><span><i class="vaga"></i>Com vagas</span><span><i class="cheia"></i>Lista de espera</span><span><i class="minha"></i>Já marcaste</span>${record && html`<span><i class="feito"></i>Treino feito</span>`}</p>`}</section>`;
 }
 
 export const parts = (list) => [['Manhã', '00', '13'], ['Tarde', '13', '18'], ['Fim do dia', '18', '24']]

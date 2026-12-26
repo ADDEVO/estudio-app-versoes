@@ -52,6 +52,15 @@ const first = `${today().slice(0, 7)}-01`;
 L.setPlan(bruno, { plan_id: 4, starts: first, method: 'dinheiro' });
 L.setPlan(carla, { plan_id: 3, starts: first, price: '58' });
 L.setPlan(duarte, { plan_id: 4, starts: first, method: 'transferencia' });
+// A Eva treina há várias semanas, para se ver o calendário de um cliente com histórico.
+for (let w = 1; w <= 7; w++) for (const [d, time, title] of [[1, '09:00', 'Mat'], [3, '09:00', 'Mat']]) {
+  const s = `${addDays(monday(today()), d - 7 * w)}T${time}`;
+  const id = L.one('SELECT id FROM classes WHERE starts=? AND instructor_id=?', s, sofia)?.id
+    ?? L.run(`INSERT INTO classes (modality,format,instructor_id,starts,ends,capacity,title) VALUES ('pilates','grupo',?,?,?,3,?)`, sofia, s, addMin(s, 50), title).lastInsertRowid;
+  L.run(`DELETE FROM bookings WHERE class_id=? AND user_id=?`, id, eva);
+  L.run(`INSERT INTO bookings (class_id,user_id,status,attendance,attendance_by) VALUES (?,?,'confirmada','realizada','equipa')`, id, eva);
+}
+L.setPlan(eva, { plan_id: 3, starts: first, method: 'mbway' });
 const staff = L.one('SELECT * FROM users WHERE id=1');
 const fixed = (days, time, modality, format, teacher, cap, names, title = '') => {
   const from = L.one('SELECT max(id) id FROM classes').id;
@@ -59,10 +68,10 @@ const fixed = (days, time, modality, format, teacher, cap, names, title = '') =>
   for (const c of L.all('SELECT min(id) id FROM classes WHERE id>? GROUP BY series', from)) for (const p of names) L.bookWeekly(c.id, p, { quiet: true });
 };
 fixed(['0', '2', '4'], '09:00', 'pilates', 'grupo', sofia, 6, people.slice(0, 4), 'Reformer');
-fixed(['1', '3'], '09:00', 'pilates', 'grupo', sofia, 3, [carla, eva], 'Mat');
+fixed(['1', '3'], '09:00', 'pilates', 'grupo', sofia, 3, [carla], 'Mat');
 fixed(['0', '3'], '10:00', 'pilates', 'individual', sofia, 1, [duarte]);
 fixed(['1', '3'], '18:30', 'pt', 'grupo', rui, 4, people.slice(5, 8), 'Funcional');
 fixed(['0', '2'], '18:00', 'pt', 'individual', rui, 1, [bruno]);
 fixed(['0', '2'], '18:30', 'pilates', 'grupo', sofia, 6, [ana, eva], 'Reformer');
-L.ask(eva, 1);
+L.ask(people[5], 1);
 console.log('Demonstração criada. Palavra-passe de todas as contas: demo1234\n  admin@demo.pt, sofia@demo.pt (instrutora), ana@demo.pt (aluna)\nArrancar: DB_PATH=./data/demo.db npm start');

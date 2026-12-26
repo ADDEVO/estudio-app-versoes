@@ -597,6 +597,24 @@ function RecuperarCopia($cfg) {
     ArrancarApp $cfg['PORT'] | Out-Null
     throw 'A app não arrancou com essa cópia. Voltei a pôr os dados que estavam.'
 }
+function MudarPalavraPasse {
+    Titulo 'Palavra-passe da administração'
+    $admin = Join-Path $Base 'app/scripts/admin.js'
+    Push-Location $Base
+    try {
+        Nota 'Entras na app com este email:'
+        if ((CorrerNode @($admin, '--lista')) -ne 0) { throw 'Não foi possível abrir a base de dados.' }
+        $mail = Perguntar 'Se houver mais do que um, escreve o teu. Se não, carrega em Enter' ''
+        $p1 = PerguntarSegredo 'Palavra-passe nova (pelo menos 8 caracteres, não aparece no ecrã. Enter para voltar)'
+        if (-not $p1) { return }
+        if ($p1.Length -lt 8) { throw 'É demasiado curta. Ficou a palavra-passe que estava.' }
+        if ($p1 -cne (PerguntarSegredo 'Repete a palavra-passe')) { throw 'Não são iguais. Ficou a palavra-passe que estava.' }
+        $env:ADMIN_PASSWORD = $p1
+        $pedido = @($admin, '--mudar'); if ($mail) { $pedido += $mail }
+        try { $c = CorrerNode $pedido } finally { Remove-Item Env:ADMIN_PASSWORD }
+        if ($c -ne 0) { throw 'Ficou a palavra-passe que estava.' }
+    } finally { Pop-Location }
+}
 function MenuConfigurar {
     if (-not (Test-Path (Join-Path $Base 'app'))) { throw 'A app ainda não está instalada. Corre primeiro o INSTALAR.' }
     $trinco = Trancar
@@ -612,6 +630,7 @@ function MenuConfigurar {
             Nota "4  Cópias noutra pasta: $(if (Test-Path $copias) { (Get-Content $copias -Raw -Encoding UTF8).Trim() } else { 'por configurar' })"
             Nota '5  Recuperar uma cópia de segurança'
             Nota "6  SMS: $(if ($cfg['TWILIO_ACCOUNT_SID']) { 'ligado' } else { 'por configurar' })"
+            Nota '7  Email e palavra-passe da administração'
             $r = Perguntar 'Escreve o número (Enter para fechar)' ''
             if (-not $r) { return }
             try {
@@ -622,7 +641,8 @@ function MenuConfigurar {
                     '4' { CopiasForaDoDisco }
                     '5' { RecuperarCopia $cfg }
                     '6' { MudarSms $cfg }
-                    default { Aviso 'Escreve um número de 1 a 6.' }
+                    '7' { MudarPalavraPasse }
+                    default { Aviso 'Escreve um número de 1 a 7.' }
                 }
             } catch { Aviso $_.Exception.Message }
         }

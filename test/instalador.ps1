@@ -29,6 +29,8 @@ function Entrar {
     $r = Invoke-WebRequest "http://127.0.0.1:$porta/entrar" -Method Post -Body @{ email = 'teste@example.com'; password = 'segredo-de-teste' } -UseBasicParsing -MaximumRedirection 0 -ErrorAction SilentlyContinue
     return $r.StatusCode -eq 303 -and "$($r.Headers['Set-Cookie'])" -match 'sessao='
 }
+# Uma recusa verdadeira é um 401. Qualquer outro erro não conta.
+function Recusado { try { Entrar | Out-Null; return $false } catch { return $_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 401 } }
 function ProcessoDaApp { Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.ExecutablePath -like "$base\runtime-*" } }
 
 Write-Host '##### ABRIR'
@@ -120,6 +122,12 @@ Verificar 'recupera uma cópia e guarda os dados anteriores' { @(Get-ChildItem "
 # A cópia do dia foi feita no arranque; se ainda não tinha a conta de administração, voltam os dados anteriores.
 if (-not (Entrar)) { Menu '5', (Get-ChildItem "$base\copias\antes-de-recuperar-*\estudio.db")[0].FullName, 'SIM' }
 Verificar 'a conta de administração continua a entrar' { Entrar }
+Menu @('7', '') @('palavra-nova-1', 'palavra-nova-1')
+Verificar 'muda a palavra-passe da administração' { Recusado }
+Menu @('7', 'cliente@example.com') @('segredo-de-teste', 'segredo-de-teste')
+Verificar 'não muda a palavra-passe de um email que não é da administração' { Recusado }
+Menu @('7', 'teste@example.com') @('segredo-de-teste', 'segredo-de-teste')
+Verificar 'volta a entrar com a palavra-passe escolhida' { Entrar }
 Menu '4', $copias
 $info = Get-ScheduledTaskInfo -TaskName 'EstudioApp - Copias'
 Write-Host "Cópia externa: resultado $($info.LastTaskResult), ficheiros $(@(Get-ChildItem $copias -ErrorAction SilentlyContinue).Count) (precisa de uma sessão aberta no Windows)"

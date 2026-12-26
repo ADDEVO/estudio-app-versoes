@@ -96,6 +96,25 @@ export function openDb(path = dbPath()) {
       CHECK (status = 'pedido' OR (starts IS NOT NULL AND ends IS NOT NULL))
     );
     CREATE INDEX IF NOT EXISTS passes_user ON passes(user_id);
+    -- Aulas fixas de todas as semanas. id é o classes.series; next é o próximo dia a criar.
+    CREATE TABLE IF NOT EXISTS weekly (
+      id TEXT PRIMARY KEY,
+      modality TEXT NOT NULL,
+      format TEXT NOT NULL,
+      title TEXT NOT NULL DEFAULT '',
+      instructor_id INTEGER NOT NULL REFERENCES users(id),
+      capacity INTEGER NOT NULL,
+      time TEXT NOT NULL,
+      minutes INTEGER NOT NULL,
+      next TEXT NOT NULL,
+      ended INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS weekly_people (
+      weekly_id TEXT NOT NULL REFERENCES weekly(id),
+      user_id INTEGER NOT NULL REFERENCES users(id),
+      PRIMARY KEY (weekly_id, user_id)
+    );
+    CREATE INDEX IF NOT EXISTS classes_series ON classes(series);
   `);
   // Colunas acrescentadas depois da primeira versão: as bases de dados existentes são atualizadas aqui.
   const add = (table, column, def) => {
@@ -107,6 +126,14 @@ export function openDb(path = dbPath()) {
   add('users', 'privacy_at', 'TEXT');
   add('users', 'deleted', 'INTEGER NOT NULL DEFAULT 0');
   add('users', 'invited_at', 'TEXT');
+  // Cliente ativo ou não, e a mensalidade que se renova: plano, preço combinado e desde quando.
+  add('users', 'active', 'INTEGER NOT NULL DEFAULT 1');
+  add('users', 'plan_id', 'INTEGER REFERENCES plans(id)');
+  add('users', 'plan_price', 'INTEGER');
+  add('users', 'plan_from', 'TEXT');
+  // people: número máximo de pessoas por aula. month: mês de uma mensalidade que se renova.
+  for (const t of ['plans', 'passes']) { add(t, 'people', 'INTEGER'); add(t, 'rules', `TEXT NOT NULL DEFAULT ''`); }
+  add('passes', 'month', 'TEXT');
   add('classes', 'title', `TEXT NOT NULL DEFAULT ''`);
   add('bookings', 'reminded', 'INTEGER NOT NULL DEFAULT 0');
   // '' por enviar, 'nao' não precisa, 'enviado' ou 'falhou'

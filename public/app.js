@@ -12,6 +12,7 @@ async function swap(url, push, reveal) {
     const keep = document.activeElement?.getAttribute?.('href');
     document.querySelector('main').replaceWith(document.adoptNode(doc.querySelector('main')));
     document.title = doc.title;
+    document.dispatchEvent(new Event('pagina'));
     if (push) history.pushState(null, '', url);
     if (keep) [...document.querySelectorAll('main a')].find((a) => a.getAttribute('href') === keep)?.focus({ preventScroll: true });
     document.querySelector('.filtros [aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'center' });
@@ -32,9 +33,9 @@ addEventListener('popstate', () => swap(location.href, false));
 document.addEventListener('submit', (e) => {
   if (e.target.dataset.enviado) return e.preventDefault();
   e.target.dataset.enviado = '1';
-  e.target.querySelector('button')?.classList.add('ocupado');
+  (e.submitter || e.target.querySelector('button'))?.classList.add('ocupado');
 });
 addEventListener('pageshow', (e) => {
-  if (e.persisted) for (const f of document.querySelectorAll('form[data-enviado]')) { delete f.dataset.enviado; f.querySelector('button')?.classList.remove('ocupado'); }
+  if (e.persisted) for (const f of document.querySelectorAll('form[data-enviado]')) { delete f.dataset.enviado; for (const b of f.querySelectorAll('.ocupado')) b.classList.remove('ocupado'); }
 });
 document.addEventListener('focusin', (e) => { if (e.target.matches?.('input[readonly]')) e.target.select(); });

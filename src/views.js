@@ -1,6 +1,6 @@
 import { kind } from './logic.js';
 import { avatar, bigSpring, calendar, check, field, hidden, html, icon, num, parts, post, pwNew, spring, studio } from './ui.js';
-import { passCard, passNote } from './views-packs.js';
+import { myPlan, passCard, passNote } from './views-packs.js';
 import { fmtDate, fmtDay, hour, minutes, now, today } from './time.js';
 
 // ---------- Entrada ----------
@@ -83,7 +83,7 @@ ${!late && html`<p class="fino">${full ? 'Se abrir uma vaga, o lugar é teu e av
 <div class="detalhe"><section class="bilhete"><header>${tile(c)}<div><h1>${name(c)}</h1><p>${kind(c)}</p></div></header>
 <p class="quando"><b>${fmtDay(c.starts)}</b><span>${hour(c.starts)} às ${hour(c.ends)}</span></p>${seats(c)}</section>
 <section class="acoes">${act}</section>
-<section class="mais"><h2>Professor</h2><div class="pessoa">${avatar(c.instructor)}<div><b>${c.instructor}</b>${c.bio && html`<p>${c.bio}</p>`}</div></div>
+<section class="mais"><h2>Instrutor</h2><div class="pessoa">${avatar(c.instructor)}<div><b>${c.instructor}</b>${c.bio && html`<p>${c.bio}</p>`}</div></div>
 ${s.address && html`<h2>Onde</h2><p class="linha">${icon('local')}<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(s.address)}" rel="noopener">${s.address}</a></p>`}</section></div>`;
 }
 
@@ -97,8 +97,8 @@ ${next ? html`<a class="proxima" href="/aulas/${next.class_id}">${bigSpring()}<s
     : html`<section class="proxima">${bigSpring()}<span class="rot">Sem aulas marcadas</span><b>Quando é o próximo treino?</b><a class="btn branco" href="/horario">Ver calendário</a></section>`}
 <section class="painel mes"><h2>Este mês</h2><p class="num">${month}<span>${month === 1 ? 'treino realizado' : 'treinos realizados'}</span></p>
 ${month > 0 && spring(Math.min(month, 16), Math.min(month, 16))}<p class="fino">${total} no total. <a href="/minhas?ver=historico">Ver histórico</a></p></section>
-${passes.length > 0 ? html`<section class="abertas"><header><h2>O teu pack</h2><a href="/packs">Ver tudo</a></header><div class="passes">${passes.map(passCard)}</div></section>`
-    : s.packs && html`<section class="abertas"><header><h2>O teu pack</h2><a href="/packs">Ver packs</a></header><p class="nada">Ainda não tens nenhum pack ativo.</p></section>`}
+${passes.length > 0 ? html`<section class="abertas"><header><h2>O teu plano</h2><a href="/packs">Ver tudo</a></header><div class="passes">${passes.map(passCard)}</div></section>`
+    : s.packs && html`<section class="abertas"><header><h2>O teu plano</h2><a href="/packs">Ver planos</a></header><p class="nada">Ainda não tens nenhum plano ou pack ativo.</p></section>`}
 <section class="abertas"><header><h2>Próximas vagas</h2><a href="/horario">Calendário</a></header>
 ${open.length ? open.map((c) => html`<a class="aula" href="/aulas/${c.id}"><span class="data"><b>${Number(c.starts.slice(8, 10))}</b>${fmtDate(c.starts).split(' de ')[1].slice(0, 3)}</span>
 <span class="info"><b>${name(c)}</b><span>${hour(c.starts)} · ${c.instructor}</span>${seats(c)}</span><span class="acao">Marcar</span></a>`) : html`<p class="nada">Neste momento não há vagas. ${s.phone && `Fala com o estúdio: ${s.phone}.`}</p>`}</section></div>`;
@@ -115,12 +115,12 @@ ${list.length ? list.map((b) => mineRow(b, tab === 'historico' && studentMarks &
 }
 
 // ---------- Perfil ----------
-export const profilePage = ({ user: u, s, total, mailReady }) => html`<header class="cabeca">${avatar(u.name, 'grande')}<div><h1>${u.name}</h1>
-<p>${u.role === 'aluno' ? `${num(u.id)} · Conta criada em ${fmtDate(u.created_at.slice(0, 10))} · ${total} ${total === 1 ? 'treino realizado' : 'treinos realizados'}` : u.role === 'admin' ? 'Administração' : 'Professor(a)'}</p></div></header>
-<div class="perfil"><section class="painel"><h2>Dados pessoais</h2><form class="form" method="post" action="/perfil/dados">
+export const profilePage = ({ user: u, plan, s, total, mailReady }) => html`<header class="cabeca">${avatar(u.name, 'grande')}<div><h1>${u.name}</h1>
+<p>${u.role === 'aluno' ? `${num(u.id)} · Conta criada em ${fmtDate(u.created_at.slice(0, 10))} · ${total} ${total === 1 ? 'treino realizado' : 'treinos realizados'}` : u.role === 'admin' ? 'Administração' : 'Instrutor(a)'}</p></div></header>
+<div class="perfil">${plan && myPlan(plan)}<section class="painel"><h2>Dados pessoais</h2><form class="form" method="post" action="/perfil/dados">
 ${field('Nome', 'name', html`required maxlength="80" autocomplete="name" value="${u.name}"`)}
 ${field('Telemóvel', 'phone', html`type="tel" maxlength="20" autocomplete="tel" value="${u.phone}"`)}
-${u.role !== 'aluno' && html`<label class="campo">Apresentação<textarea name="bio" maxlength="300" rows="3">${u.bio}</textarea><small>Os alunos veem este texto nas tuas aulas.</small></label>`}
+${u.role !== 'aluno' && html`<label class="campo">Apresentação<textarea name="bio" maxlength="300" rows="3">${u.bio}</textarea><small>Os clientes veem este texto nas tuas aulas.</small></label>`}
 ${u.role === 'aluno' && check('reminders', u.reminders, 'Receber lembretes antes das aulas', mailReady ? '' : 'O estúdio ainda não ativou os emails.')}
 <button>Guardar</button></form></section>
 <section class="painel"><h2>Email e palavra-passe</h2><p>Entras com <b>${u.email}</b></p>
@@ -138,9 +138,9 @@ ${post('/sair', html`${icon('sair')}Terminar sessão`, 'claro')}`;
 export const privacyPage = ({ s }) => html`<article class="texto"><h1>Política de privacidade</h1>
 <p>Quem trata os teus dados é ${s.legalName || studio()}${s.nif && `, NIF ${s.nif}`}${s.address && `, ${s.address}`}. ${s.contactEmail || s.phone ? `Para qualquer pedido sobre os teus dados: ${[s.contactEmail, s.phone].filter(Boolean).join(' ou ')}.` : 'Para qualquer pedido sobre os teus dados, fala com o estúdio.'}</p>
 <h2>Que dados guardamos</h2><p>Nome, email, telemóvel (se o indicares ou o deres ao estúdio), as tuas marcações, as presenças e os packs que compraste (valor, data e forma de pagamento). A palavra-passe é guardada de forma cifrada e ninguém a consegue ler.</p>
-<p>A app não pede dados de saúde. Se tens uma lesão ou outra condição, fala diretamente com o professor.</p>
+<p>A app não pede dados de saúde. Se tens uma lesão ou outra condição, fala diretamente com o instrutor.</p>
 <h2>Para que servem</h2><p>Para gerir a tua conta e as tuas aulas, ou seja, para prestar o serviço que pediste, e para te enviar avisos sobre elas. Se o estúdio te inscrever, cria uma ficha com o teu nome, email e telemóvel e envia-te um convite. Não os usamos para publicidade nem os vendemos.</p>
-<h2>Quem os vê</h2><p>A administração e os professores do estúdio. Os outros alunos não veem o teu nome. As empresas que alojam a app, a ligam à internet e enviam os emails e SMS tratam os dados só para esse fim.</p>
+<h2>Quem os vê</h2><p>A administração e os instrutores do estúdio. Os outros clientes não veem o teu nome. As empresas que alojam a app, a ligam à internet e enviam os emails e SMS tratam os dados só para esse fim.</p>
 <h2>Durante quanto tempo</h2><p>Enquanto tiveres conta ou ficha no estúdio. Se a apagares, os teus dados pessoais são eliminados logo e saem das cópias de segurança no prazo máximo de 90 dias. As presenças e os pagamentos ficam registados sem o teu nome.</p>
 <h2>Os teus direitos</h2><p>No teu perfil podes corrigir, descarregar e apagar os teus dados. Também podes pedir a limitação do tratamento ou opor-te a ele, e apresentar queixa à <a href="https://www.cnpd.pt/" rel="noopener">Comissão Nacional de Proteção de Dados</a>.</p>
 <h2>Cookies</h2><p>Usamos apenas os necessários para manter a tua sessão iniciada e mostrar avisos. Não há cookies de publicidade nem de análise.</p><p><a href="/">Voltar</a></p></article>`;

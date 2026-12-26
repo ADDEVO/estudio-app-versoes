@@ -4,11 +4,12 @@ import { appUrl } from './config.js';
 import { checkPw, digest, hashPw, newToken, normEmail, normPhone, validEmail } from './auth.js';
 import { ics } from './ics.js';
 import { FORMAT, MODALITY, THEMES, UserError, classLabel, makeLogic } from './logic.js';
-import { addDays, fmtDate, fmtDay, gridOf, hour, isDay, isMonth, monday, now, today } from './time.js';
+import { addDays, fmtDate, fmtDay, gridOf, hour, isDay, isTime, isMonth, monday, now, today } from './time.js';
 import { layout, num, studio } from './ui.js';
 import * as V from './views.js';
 import * as E from './views-equipa.js';
 import * as K from './views-packs.js';
+import * as C from './views-semana.js';
 import { updates, version } from './versao.js';
 
 const DAYS30 = 30 * 864e5;
@@ -100,7 +101,7 @@ export function makeApp(db, mailer, { sms = false } = {}) {
   };
   const back = (e) => { if (!(e instanceof UserError)) throw e; return { ok: false, text: e.message }; };
 
-  app.get('/', (req, res) => req.user ? res.go(req.user.role === 'aluno' ? '/inicio' : '/equipa') : res.page('Entrar', V.loginPage()));
+  app.get('/', (req, res) => req.user ? res.go(req.user.role === 'aluno' ? '/inicio' : '/equipa/semana') : res.page('Entrar', V.loginPage()));
   app.post('/entrar', async (req, res) => {
     const email = normEmail(req.body.email);
     const err = (t, s) => res.page('Entrar', V.loginPage({ email }), s, { ok: false, text: t });
@@ -283,7 +284,7 @@ export function makeApp(db, mailer, { sms = false } = {}) {
 
   // ---------- Perfil ----------
   const anyone = need('aluno', 'professor', 'admin');
-  app.get('/perfil', anyone, (req, res) => res.page('Perfil', V.profilePage({ user: req.user, s: L.settings(), mailReady, ...stats(req.user.id) })));
+  app.get('/perfil', anyone, (req, res) => res.page('Perfil', V.profilePage({ user: req.user, plan: planOf(req.user), s: L.settings(), mailReady, ...stats(req.user.id) })));
   const profile = (path, fn) => app.post(path, anyone, async (req, res) => {
     try { res.go('/perfil', await fn(req, res)); } catch (e) { res.go('/perfil', back(e).text, false); }
   });
@@ -364,14 +365,36 @@ export function makeApp(db, mailer, { sms = false } = {}) {
     res.page('Agenda', E.agendaPage({ month, day, days, names, list: items.filter((c) => c.starts.startsWith(day)), pending, unmarked, week,
       packRequests: all ? L.one(`SELECT count(*) n FROM passes WHERE status='pedido'`).n : 0 }));
   });
+  // Calendário da semana: a administração vê todos os instrutores, cada instrutor vê só as suas aulas.
+  app.get('/equipa/semana', staff, (req, res) => {
+    const day = isDay(req.query.dia) ? req.query.dia : today(), from = monday(day), to = addDays(from, 7);
+    const who = req.user.role === 'admin' ? Number(req.query.instrutor) || 0 : req.user.id;
+    const list = L.all(`SELECT c.*, u.name instructor, ${TAKEN}, EXISTS (SELECT 1 FROM weekly w WHERE w.id=c.series AND w.ended=0) fixed
+      FROM classes c JOIN users u ON u.id=c.instructor_id WHERE c.cancelled=0 AND c.starts>=? AND c.starts<? AND (?=0 OR c.instructor_id=?) ORDER BY c.starts, c.id`, from, to, who, who);
+    const names = {};
+    for (const b of L.all(`SELECT b.class_id, u.name, u.pw<>'' account FROM bookings b JOIN classes c ON c.id=b.class_id JOIN users u ON u.id=b.user_id
+      WHERE b.status IN ('confirmada','pendente') AND c.starts>=? AND c.starts<? ORDER BY b.id`, from, to)) (names[b.class_id] ||= []).push(b);
+    res.page('Calendário', C.weekPage({ day, from, list, names, who, admin: req.user.role === 'admin', teachers: teachers() }));
+  });
+  app.post('/equipa/aulas/:id/mover', staff, (req, res) => {
+    const id = Number(req.params.id), week = req.body.volta === 'semana' && isDay(req.body.vista), who = Number(req.body.instrutor) || 0;
+    const to = (day) => week ? `/equipa/semana?dia=${day}${who ? `&instrutor=${who}` : ''}` : `/equipa/aulas/${id}`;
+    try {
+      const n = L.moveClass(id, req.user, req.body);
+      res.go(to(req.body.day), n > 1 ? `Aula mudada, com as ${n - 1} semanas seguintes.` : n ? 'Aula mudada.' : 'A aula já estava a essa hora.');
+    } catch (e) { const f = back(e); res.go(to(req.body.vista), f.text, false); }
+  });
+  const teachers = () => L.all(`SELECT id,name FROM users WHERE role IN ('professor','admin') ORDER BY role='admin', name`);
   const newPage = (req, res, v, flash) => res.page('Criar aulas', E.newClassPage({ user: req.user, v,
-    teachers: L.all(`SELECT id,name FROM users WHERE role IN ('professor','admin') ORDER BY name`) }), flash ? 400 : 200, flash);
-  app.get('/equipa/nova', staff, (req, res) => newPage(req, res, { day: isDay(req.query.dia) ? req.query.dia : '' }));
+    teachers: teachers() }), flash ? 400 : 200, flash);
+  app.get('/equipa/nova', staff, (req, res) => newPage(req, res, { day: isDay(req.query.dia) ? req.query.dia : '', time: isTime(req.query.hora) ? req.query.hora : '', instructor_id: String(req.query.instrutor || ''), sempre: '1' }));
   app.post('/equipa/nova', staff, (req, res) => {
     try {
       const n = L.createClasses(req.body, req.user);
-      if (n === 1) return res.go(`/equipa/aulas/${L.one('SELECT max(id) id FROM classes').id}`, 'Aula criada. Já podes associar as pessoas.');
-      res.go(`/equipa?dia=${req.body.day}`, `${n} aulas criadas.`);
+      // Com uma só aula (ou uma só aula fixa), segue logo para associar as pessoas.
+      const last = L.one('SELECT * FROM classes ORDER BY id DESC LIMIT 1'), first = last.series ? L.one('SELECT id FROM classes WHERE series=? ORDER BY starts LIMIT 1', last.series) : last;
+      if (n === 1) return res.go(`/equipa/aulas/${first.id}`, req.body.sempre ? 'Aula criada para todas as semanas. Já podes associar as pessoas.' : 'Aula criada. Já podes associar as pessoas.');
+      res.go(`/equipa/semana?dia=${req.body.day}`, req.body.sempre ? `${n} aulas criadas para todas as semanas.` : `${n} aulas criadas.`);
     } catch (e) { newPage(req, res, req.body, back(e)); }
   });
   // Procura por nome, email, telemóvel ou número, sem distinguir maiúsculas nem acentos.
@@ -396,14 +419,20 @@ export function makeApp(db, mailer, { sms = false } = {}) {
     return { u: L.one('SELECT * FROM users WHERE id=?', id), known: false };
   };
   const INVITE = (sent) => sent ? 'Enviámos um email para criar a conta.' : 'O convite por email não saiu: falta configurar o email ou o endereço na internet.';
+  // Só nesta aula ou, com `todas`, com lugar fixo em todas as semanas.
+  const put = (id, userId, weekly, quiet) => {
+    if (!weekly) return L.book(id, userId, { byStaff: true, quiet });
+    L.bookWeekly(id, userId, { quiet });
+    return L.one(`SELECT status FROM bookings WHERE class_id=? AND user_id=? ORDER BY id DESC`, id, userId).status;
+  };
   const classView = (req, res, v, flash) => {
     const c = L.one(`SELECT c.*, u.name instructor, ${TAKEN} FROM classes c JOIN users u ON u.id=c.instructor_id WHERE c.id=?`, Number(req.params.id));
-    if (!c || !L.canManage(req.user, c)) return res.page('Aula não encontrada', V.messagePage('Aula não encontrada', 'Esta aula não existe ou é de outro professor.'), 404);
-    const booked = L.all(`SELECT b.*, u.name, u.email, u.phone, u.pw<>'' account, (SELECT name FROM passes p WHERE p.id=b.pass_id) pass FROM bookings b JOIN users u ON u.id=b.user_id WHERE b.class_id=?
-      AND b.status IN ('confirmada','pendente','espera') ORDER BY b.status='espera', b.id`, c.id);
-    const inside = new Set(booked.map((p) => p.user_id)), everyone = people('').filter((s) => !inside.has(s.id));
+    if (!c || !L.canManage(req.user, c)) return res.page('Aula não encontrada', V.messagePage('Aula não encontrada', 'Esta aula não existe ou é de outro instrutor.'), 404);
+    const booked = L.all(`SELECT b.*, u.name, u.email, u.phone, u.pw<>'' account, EXISTS (SELECT 1 FROM weekly_people w WHERE w.weekly_id=? AND w.user_id=u.id) fixed, (SELECT name FROM passes p WHERE p.id=b.pass_id) pass FROM bookings b JOIN users u ON u.id=b.user_id WHERE b.class_id=?
+      AND b.status IN ('confirmada','pendente','espera') ORDER BY b.status='espera', b.id`, c.series, c.id);
+    const inside = new Set(booked.map((p) => p.user_id)), everyone = people('').filter((s) => s.active && !inside.has(s.id));
     const q = String(req.query.q || '').trim().slice(0, 120);
-    res.page('Aula', E.classPage({ c, people: booked, everyone, q, v, admin: req.user.role === 'admin', found: q ? people(q).slice(0, 20).map((u) => ({ ...u, inside: inside.has(u.id) })) : [], s: L.settings() }), flash ? 400 : 200, flash);
+    res.page('Aula', E.classPage({ c, weekly: L.weeklyOf(c), teachers: teachers(), people: booked, everyone, q, v, admin: req.user.role === 'admin', found: q ? people(q).slice(0, 20).map((u) => ({ ...u, inside: inside.has(u.id) })) : [], s: L.settings() }), flash ? 400 : 200, flash);
   };
   app.get('/equipa/aulas/:id', staff, (req, res) => classView(req, res));
   app.post('/equipa/aulas/:id/novo', admin, (req, res) => {
@@ -413,18 +442,20 @@ export function makeApp(db, mailer, { sms = false } = {}) {
       if (!c || c.cancelled || c.starts <= now()) throw new UserError('Já não dá para associar pessoas a esta aula.');
       const { u, known } = newClient(req.body), send = !u.pw && canInvite();
       let status;
-      try { status = L.book(id, u.id, { byStaff: true, quiet: send }); }
+      try { status = put(id, u.id, req.body.todas, send); }
       catch (e) { return res.go(to, `${known ? `${u.name} já existia (${num(u.id)})` : `${u.name} foi criado(a) com o ${num(u.id)}`}, mas não ficou na aula. ${back(e).text}`, false); }
       if (send) invite(u, c, status);
-      res.go(to, `${known ? `Já existia com este email: ${u.name}` : u.name} (${num(u.id)}) ${status === 'espera' ? 'ficou na lista de espera' : 'ficou na aula'}.${u.pw ? '' : ` ${INVITE(send)}`}`);
+      res.go(to, `${known ? `Já existia com este email: ${u.name}` : u.name} (${num(u.id)}) ${status === 'espera' ? 'ficou na lista de espera' : 'ficou na aula'}${req.body.todas ? ' todas as semanas' : ''}.${u.pw ? '' : ` ${INVITE(send)}`}`);
     } catch (e) { classView(req, res, { ...req.body, same: e.same }, back(e)); }
   });
   app.post('/equipa/aulas/:id/inscrever', staff, (req, res) => attempt(res, `/equipa/aulas/${Number(req.params.id)}`, () => {
     const c = L.one('SELECT * FROM classes WHERE id=?', Number(req.params.id));
     if (!c || !L.canManage(req.user, c)) throw new UserError('Só podes gerir as tuas próprias aulas.');
     const s = L.one(`SELECT id FROM users WHERE id=? AND role='aluno' AND deleted=0`, Number(req.body.user_id) || 0);
-    if (!s) throw new UserError('Escolhe um aluno.');
-    return L.book(c.id, s.id, { byStaff: true }) === 'espera' ? 'Aula cheia: ficou na lista de espera.' : 'Ficou na aula.';
+    if (!s) throw new UserError('Escolhe um cliente.');
+    if (!req.body.todas) return put(c.id, s.id) === 'espera' ? 'Aula cheia: ficou na lista de espera.' : 'Ficou na aula.';
+    const r = L.bookWeekly(c.id, s.id);
+    return `Ficou com lugar fixo todas as semanas.${r.waiting ? ` Em ${r.waiting} semanas a aula está cheia e ficou na lista de espera.` : ''}${r.skipped.length ? ` Não ficou em ${r.skipped.map((d) => fmtDate(d)).join(', ')}, porque já tem outra aula a essa hora.` : ''}`;
   }));
   app.post('/equipa/aulas/:id/editar', staff, (req, res) => attempt(res, `/equipa/aulas/${Number(req.params.id)}`, () => { L.editClass(Number(req.params.id), req.user, req.body); return 'Aula alterada.'; }));
   app.post('/equipa/aulas/:id/todos', staff, (req, res) => attempt(res, `/equipa/aulas/${Number(req.params.id)}`, () => {
@@ -439,11 +470,18 @@ export function makeApp(db, mailer, { sms = false } = {}) {
     const b = L.one('SELECT class_id FROM bookings WHERE id=?', Number(req.params.id));
     attempt(res, b ? `/equipa/aulas/${b.class_id}` : '/equipa', () => { L.staffAction(Number(req.params.id), req.user, req.params.action); return 'Guardado.'; });
   });
+  // O plano mensal de um cliente, com o mês em curso.
+  const planOf = (u) => {
+    if (!u.plan_id) return null;
+    const p = L.one('SELECT * FROM plans WHERE id=?', u.plan_id), months = L.passes(`p.user_id=? AND p.month IS NOT NULL AND p.status='ativo'`, u.id).sort((a, b) => a.starts.localeCompare(b.starts));
+    return { ...p, price: u.plan_price, base: p.price, from: u.plan_from, current: months.find((m) => m.starts <= today() && m.ends >= today()), owed: months.filter((m) => !m.paid_on && m.price > 0) };
+  };
   const studentsView = (req, res, v, flash) => {
-    const q = String(req.query.q || '').trim().slice(0, 80), without = !!req.query.semconta;
-    const list = people(q), pending = list.filter((u) => !u.pw).length;
-    res.page('Alunos', E.studentsPage({ q, v, without, pending, admin: req.user.role === 'admin',
-      students: list.filter((u) => !without || !u.pw).map((u) => ({ ...u, ...stats(u.id) })) }), flash ? 400 : 200, flash);
+    const q = String(req.query.q || '').trim().slice(0, 80), tab = ['inativos', 'semconta'].includes(req.query.ver) ? req.query.ver : '';
+    const list = people(q), by = { '': (u) => u.active, inativos: (u) => !u.active, semconta: (u) => !u.pw };
+    const n = Object.fromEntries(Object.entries(by).map(([k, f]) => [k, list.filter(f).length]));
+    res.page('Clientes', E.studentsPage({ q, v, tab, n, admin: req.user.role === 'admin',
+      students: list.filter(by[tab]).map((u) => ({ ...u, ...stats(u.id), plan: planOf(u) })) }), flash ? 400 : 200, flash);
   };
   app.get('/equipa/alunos', staff, (req, res) => studentsView(req, res));
   app.post('/equipa/alunos', admin, (req, res) => {
@@ -455,11 +493,11 @@ export function makeApp(db, mailer, { sms = false } = {}) {
   });
   const studentView = (req, res, link) => {
     const x = L.one(`SELECT * FROM users WHERE id=? AND role='aluno' AND deleted=0`, Number(req.params.id));
-    if (!x) return res.page('Aluno não encontrado', V.messagePage('Aluno não encontrado', 'Esta conta não existe ou foi apagada.'), 404);
+    if (!x) return res.page('Cliente não encontrado', V.messagePage('Cliente não encontrado', 'Esta conta não existe ou foi apagada.'), 404);
     const st = stats(x.id);
-    res.page(x.name, E.studentPage({ x, s: L.settings(), plans: L.all(PLANS), passes: L.passes('p.user_id=?', x.id), link: link?.(x), canInvite: canInvite(), admin: req.user.role === 'admin', done: st.total, month: st.month, missed: st.missed,
+    res.page(x.name, E.studentPage({ x, s: L.settings(), plans: L.all(PLANS), passes: L.passes('p.user_id=?', x.id), link: link?.(x), canInvite: canInvite(), plan: planOf(x), admin: req.user.role === 'admin', done: st.total, month: st.month, missed: st.missed,
       list: L.all(`SELECT c.*, b.*, u.name instructor FROM bookings b JOIN classes c ON c.id=b.class_id JOIN users u ON u.id=c.instructor_id
-        WHERE b.user_id=? AND b.status<>'recusada' ORDER BY c.starts DESC LIMIT 60`, x.id) }));
+        WHERE b.user_id=? AND b.status<>'recusada' ORDER BY c.starts DESC LIMIT 400`, x.id) }));
   };
   const origin = (req) => process.env.APP_URL || process.env.RAILWAY_PUBLIC_DOMAIN ? appUrl() : `${req.protocol}://${req.headers.host}`;
   app.get('/equipa/alunos/:id', staff, (req, res) => studentView(req, res));
@@ -470,6 +508,14 @@ export function makeApp(db, mailer, { sms = false } = {}) {
     if (!x || x.pw) throw new UserError('Esta pessoa já criou conta e trata dos próprios dados.');
     return x;
   };
+  const onClient = (path, fn) => app.post(`/equipa/alunos/:id/${path}`, admin, (req, res) => attempt(res, `/equipa/alunos/${Number(req.params.id)}`, () => fn(Number(req.params.id), req.body)));
+  onClient('estado', (id, b) => {
+    const n = L.setActive(id, b.ativo === '1');
+    return b.ativo === '1' ? 'Cliente ativo.' : `Cliente não ativo.${n ? ` Saiu de ${n === 1 ? '1 aula marcada' : `${n} aulas marcadas`}.` : ''}`;
+  });
+  onClient('plano', (id, b) => `Plano guardado. Começa em ${fmtDate(L.setPlan(id, b))} e renova-se todos os meses.`);
+  onClient('preco', (id, b) => { L.setPrice(id, b.price); return 'Preço guardado.'; });
+  onClient('fim-do-plano', (id) => { L.endPlan(id); return 'O plano termina no fim deste mês e não se renova.'; });
   app.post('/equipa/alunos/:id/convite', admin, (req, res) => attempt(res, `/equipa/alunos/${Number(req.params.id)}`, () => {
     const x = waiting(req.params.id);
     if (!canInvite()) throw new UserError(INVITE(false));
@@ -498,7 +544,7 @@ export function makeApp(db, mailer, { sms = false } = {}) {
     const renewed = (p) => live.some((o) => o.user_id === p.user_id && o.plan_id === p.plan_id && o.id !== p.id && (o.ends > p.ends || (o.ends === p.ends && o.id > p.id)));
     res.page('Packs', K.packsAdminPage({ v, s: L.settings(), money: L.money(), active: live.filter((p) => p.state === 'ativo').length,
       plans: L.all('SELECT *, EXISTS (SELECT 1 FROM passes WHERE plan_id=plans.id) sold FROM plans ORDER BY active DESC, kind DESC, price'), requests: L.passes(`p.status='pedido'`).reverse(),
-      unpaid: L.passes(`p.status='ativo' AND p.paid_on IS NULL AND p.price>0`), ending: live.filter((p) => (p.ends <= soon || p.state === 'gasto') && !renewed(p)).reverse() }), flash ? 400 : 200, flash);
+      unpaid: L.passes(`p.status='ativo' AND p.paid_on IS NULL AND p.price>0`), ending: live.filter((p) => !p.month && (p.ends <= soon || p.state === 'gasto') && !renewed(p)).reverse() }), flash ? 400 : 200, flash);
   };
   const period = ({ from, ends, n }) => `Ativo de ${fmtDate(from)} a ${fmtDate(ends)}.${n ? ` Foram descontadas ${n === 1 ? '1 aula já marcada' : `${n} aulas já marcadas`}.` : ''}`;
   app.get('/admin/packs', admin, (req, res) => packsView(req, res));
@@ -526,13 +572,20 @@ export function makeApp(db, mailer, { sms = false } = {}) {
   });
   app.post('/equipa/alunos/:id/packs', admin, (req, res) => attempt(res, `/equipa/alunos/${Number(req.params.id)}`, () => period(L.sell(Number(req.params.id), req.body.plan_id, req.body))));
 
-  const adminView = (req, res, links) => res.page('Definições', E.adminPage({ s: L.settings(), links, about: { version, updates: updates() }, mailReady, sms,
-    team: L.all(`SELECT id,name,email,role FROM users WHERE role<>'aluno' ORDER BY name`) }));
-  app.get('/admin', admin, (req, res) => adminView(req, res));
+  app.get('/admin', admin, (req, res) => res.page('Definições', E.adminPage({ s: L.settings(), about: { version, updates: updates() }, mailReady, sms })));
+  const teamView = (req, res, links) => {
+    const m = monday(today());
+    res.page('Instrutores', E.teamPage({ links, team: L.all(`SELECT u.id, u.name, u.email, u.phone, u.role,
+      (SELECT count(*) FROM classes c WHERE c.instructor_id=u.id AND c.cancelled=0 AND c.starts>=? AND c.starts<?) week,
+      (SELECT count(DISTINCT b.user_id) FROM bookings b JOIN classes c ON c.id=b.class_id WHERE c.instructor_id=u.id AND c.cancelled=0 AND b.status='confirmada' AND c.starts>=? AND c.starts<?) people,
+      (SELECT min(c.starts) FROM classes c WHERE c.instructor_id=u.id AND c.cancelled=0 AND c.starts>?) next
+      FROM users u WHERE u.role<>'aluno' ORDER BY u.role='admin', u.name`, m, addDays(m, 7), m, addDays(m, 7), now()) }));
+  };
+  app.get('/admin/instrutores', admin, (req, res) => teamView(req, res));
   app.post('/admin/professores/:id/link', admin, (req, res) => {
     const x = L.one(`SELECT id FROM users WHERE id=? AND role='professor'`, Number(req.params.id));
-    if (!x) return res.go('/admin', 'Professor não encontrado.', false);
-    adminView(req, res, { [x.id]: origin(req) + resetToken(x.id, 864e5) });
+    if (!x) return res.go('/admin/instrutores', 'Instrutor não encontrado.', false);
+    teamView(req, res, { [x.id]: origin(req) + resetToken(x.id, 864e5) });
   });
   app.post('/admin/definicoes', admin, (req, res) => attempt(res, '/admin', () => {
     const b = req.body, h = Number(b.cancel_hours), text = (v, n) => String(v || '').trim().slice(0, n);
@@ -546,7 +599,7 @@ export function makeApp(db, mailer, { sms = false } = {}) {
     return 'Definições guardadas.';
   }));
   app.post('/admin/professores', admin, async (req, res) => {
-    try { await newUser(req.body, 'professor'); res.go('/admin', 'Professor adicionado.'); } catch (e) { res.go('/admin', back(e).text, false); }
+    try { await newUser(req.body, 'professor'); res.go('/admin/instrutores', 'Instrutor adicionado.'); } catch (e) { res.go('/admin/instrutores', back(e).text, false); }
   });
 
   app.use((req, res) => res.page('Página não encontrada', V.messagePage('Página não encontrada', 'O endereço não existe.'), 404));

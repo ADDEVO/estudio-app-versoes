@@ -15,6 +15,8 @@ const PATHS = {
   perfil: '<circle cx="12" cy="8.5" r="3.8"/><path d="M4.5 20c.8-3.700 3.800-5.600 7.500-5.600s6.700 1.900 7.500 5.600"/>',
   alunos: '<circle cx="9" cy="9" r="3.300"/><path d="M2.800 19.500c.6-3.200 3.100-4.900 6.200-4.900s5.600 1.700 6.200 4.900M15.500 5.900a3.300 3.300 0 0 1 0 6.200M17.500 14.900c2 .6 3.300 2.200 3.700 4.600"/>',
   packs: '<path d="M5.500 6.500h13A1.500 1.500 0 0 1 20 8v2.200a1.900 1.900 0 0 0 0 3.600V16a1.500 1.500 0 0 1-1.500 1.500h-13A1.500 1.500 0 0 1 4 16v-2.200a1.900 1.900 0 0 0 0-3.600V8a1.500 1.500 0 0 1 1.500-1.500z"/><path d="M14 9.500v5"/>',
+  semana: '<rect x="4" y="5" width="16" height="14" rx="2.5"/><path d="M9.3 5v14M14.700 5v14M4 9.500h16"/>',
+  repetir: '<path d="M5 11a7 7 0 0 1 12-4.500L19 8.500M19 4.500v4h-4M19 13a7 7 0 0 1-12 4.500L5 15.500M5 19.500v-4h4"/>',
   criar: '<circle cx="12" cy="12" r="8.500"/><path d="M12 8v8M8 12h8"/>',
   definicoes: '<path d="M4 7.500h9M17 7.500h3M4 16.500h3M11 16.500h9"/><circle cx="15" cy="7.500" r="2"/><circle cx="9" cy="16.500" r="2"/>',
   // Pilates: o anel ("magic circle") com as duas pegas
@@ -57,16 +59,16 @@ export const pwNew = html`type="password" required minlength="8" maxlength="200"
 export function layout({ user, path = '', title, flash, body, s }) {
   const tabs = !user ? [] : user.role === 'aluno'
     ? [['/inicio', 'Início', 'inicio'], ['/horario', 'Marcar', 'calendario'], ['/minhas', s.packs ? 'Aulas' : 'As minhas aulas', 'aulas'],
-      ...(s.packs ? [['/packs', 'Packs', 'packs']] : []), ['/perfil', 'Perfil', 'perfil']]
-    : [['/equipa', 'Agenda', 'calendario'], ['/equipa/nova', 'Criar aulas', 'criar'], ['/equipa/alunos', 'Alunos', 'alunos'],
-      ...(user.role === 'admin' ? [['/admin/packs', 'Packs', 'packs'], ['/admin', 'Definições', 'definicoes'], ['/perfil', 'Perfil', 'perfil', 'so-grande']] : [['/perfil', 'Perfil', 'perfil']])];
-  // A página ativa é a do endereço mais comprido que corresponde (ex.: /equipa/alunos/3 → Alunos).
-  const at = path.startsWith('/aulas/') ? '/horario' : tabs.map((t) => t[0]).filter((h) => path === h || path.startsWith(`${h}/`)).sort((a, b) => b.length - a.length)[0];
+      ...(s.packs ? [['/packs', 'Plano', 'packs']] : []), ['/perfil', 'Perfil', 'perfil']]
+    : [['/equipa/semana', 'Calendário', 'semana'], ['/equipa', 'Dia', 'calendario'], ['/equipa/nova', 'Criar aulas', 'criar', user.role === 'admin' ? 'so-grande' : ''], ['/equipa/alunos', 'Clientes', 'alunos'],
+      ...(user.role === 'admin' ? [['/admin/packs', 'Planos', 'packs'], ['/admin/instrutores', 'Instrutores', 'perfil', 'so-grande'], ['/admin', 'Definições', 'definicoes'], ['/perfil', 'Perfil', 'perfil', 'so-grande']] : [['/perfil', 'Perfil', 'perfil']])];
+  // A página ativa é a do endereço mais comprido que corresponde (ex.: /equipa/alunos/3 → Clientes).
+  const at = path.startsWith('/aulas/') ? '/horario' : path.startsWith('/equipa/aulas/') ? '/equipa/semana' : tabs.map((t) => t[0]).filter((h) => path === h || path.startsWith(`${h}/`)).sort((a, b) => b.length - a.length)[0];
   const contact = [s.address, s.phone, s.contactEmail].filter(Boolean);
   return '<!doctype html>' + html`<html lang="pt-PT" data-tema="${s.theme}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>${title} · ${studio()}</title>
 <link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/icon-${s.theme}-192.png"><link rel="apple-touch-icon" href="/icon-${s.theme}-192.png">
-<link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script></head><body class="${user ? 'dentro' : 'fora'}">
+<link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script>${path === '/equipa/semana' && html`<script src="/semana.js" defer></script>`}</head><body class="${user ? 'dentro' : 'fora'}">
 <a class="saltar" href="#conteudo">Saltar para o conteúdo</a>
 ${user && html`<header class="topo"><a class="marca" href="/">${studio()}</a><a href="/perfil" aria-label="Perfil">${avatar(user.name)}</a></header>
 <nav class="menu" aria-label="Principal"><a class="marca" href="/">${studio()}</a>

@@ -19,6 +19,7 @@ export function monthLater(day) {
   const m = addMonths(day.slice(0, 7), 1), same = `${m}-${day.slice(8)}`;
   return validDay(same) ? addDays(same, -1) : addDays(`${addMonths(m, 1)}-01`, -1);
 }
+export const monthEnd = (day) => addDays(`${addMonths(day.slice(0, 7), 1)}-01`, -1);
 export const weekday = (s) => (utc(s).getUTCDay() + 6) % 7; // segunda = 0
 export const minutes = (a, b) => Math.round((utc(b) - utc(a)) / 6e4);
 // Hora de parede em Portugal para instante UTC (para ficheiros de calendário).

@@ -7,7 +7,7 @@ import { updates, version } from '../src/versao.js';
 import { adminPage } from '../src/views-equipa.js';
 
 const s = { address: '', phone: '', contactEmail: '', legalName: '', nif: '', theme: 'verde', cancelHours: 12 };
-const page = (u) => adminPage({ s, team: [], about: { version, updates: u } }).s;
+const page = (u) => adminPage({ s, about: { version, updates: u } }).s;
 
 test('versão: número e data válidos', () => {
   assert.ok(Number.isInteger(version.numero) && version.numero > 0);

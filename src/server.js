@@ -25,7 +25,7 @@ const srv = app.listen(port, process.env.HOST || undefined, (e) => {
   if (e) return stop(e);
   console.log(`A correr na porta ${port} (${appUrl()})`);
   if (process.env.BACKUP_DIR) startBackups(db, process.env.BACKUP_DIR);
-  if (mailer.ready || sms) startReminders(db, mailer, sms);
+  startReminders(db, mailer, sms);
 });
 for (const s of ['SIGTERM', 'SIGINT']) process.once(s, () => {
   srv.close(() => { db.close(); process.exit(0); });

@@ -247,8 +247,8 @@ Verificar 'limpeza das cópias com mais de 90 dias' {
 
 Write-Host '##### ATUALIZAR'
 $antes = (ProcessoDaApp).ProcessId
-# Como estava uma instalação até à versão 6, ainda sem o nome novo.
-[IO.File]::WriteAllLines("$base\.env", [string[]]@(Get-Content "$base\.env" -Encoding UTF8 | Where-Object { $_ -notmatch '^MARCA=' }))
+# Como ficou uma instalação da versão 7 ou 8, com o nome Leve.
+[IO.File]::WriteAllLines("$base\.env", [string[]]@(@(Get-Content "$base\.env" -Encoding UTF8 | Where-Object { $_ -notmatch '^(MARCA|STUDIO_NAME)=' }) + 'MARCA=leve' + 'STUDIO_NAME=Leve'))
 AbrirInstalador
 Esperar 'Atualizar a app de marcações' | Out-Null
 Fotografar '10-atualizar'
@@ -257,7 +257,7 @@ Esperar 'Pronto' 'Text' 400 | Out-Null
 Fotografar '11-atualizada'
 Concluir
 $script:respostas = New-Object Collections.Queue   # daqui para a frente, atualizar não pode perguntar nada
-Verificar 'atualizou sem perguntas e manteve os dados' { (Entrar) -and (Pagina) -match 'alt="Leve"' -and (ProcessoDaApp).ProcessId -ne $antes -and -not (Test-Path "$base\app.velho") }
+Verificar 'atualizou sem perguntas e manteve os dados' { (Entrar) -and (Pagina) -match 'alt="Core"' -and (ProcessoDaApp).ProcessId -ne $antes -and -not (Test-Path "$base\app.velho") }
 Menu '4', 'nao'
 Verificar 'desligou a cópia externa' { -not (Get-ScheduledTask -TaskName 'EstudioApp - Copias' -ErrorAction SilentlyContinue) }
 

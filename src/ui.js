@@ -35,24 +35,23 @@ export function spring(total, on, label) {
   return new Raw(`<svg class="mola" width="${total * 8 + 6}" height="22" viewBox="0 0 ${total * 8 + 6} 22" fill="none" ${label ? `role="img" aria-label="${esc(label)}"` : 'aria-hidden="true"'}>
 <g class="livre">${loops.slice(on).map(loop).join('')}</g><g class="cheia">${loops.slice(0, on).map(loop).join('')}</g></svg>`);
 }
-// O leque: um V por cor, de fora para dentro. É desenhado com linhas grossas que saem do mesmo ponto.
-const VS = { apagado: '#2b6a56', escuro: '#1f5a48', treino: '#ff6b2c', pilates: '#f6b6cf', ceu: '#a9cdf0', claro: '#f2f5f1' };
-export function fan(colors) {
-  const n = colors.length, step = n < 4 ? 23 : 68 / (n - 1), first = n === 1 ? 35 : (n < 4 ? 73 : 82) - step * (n - 1);
-  const at = (deg, r) => `${(Math.sin(deg * Math.PI / 180) * r).toFixed(1)} ${(-Math.cos(deg * Math.PI / 180) * r).toFixed(1)}`;
-  const v = (color, i) => {
-    const deg = first + step * (n - 1 - i), [hx, hy] = at(-deg, 580).split(' ');
-    return `<g stroke="${VS[color]}" fill="${VS[color]}"><path fill="none" d="M${at(-deg, 467)} 0 0 ${at(deg, 824)}"/><circle cx="${hx}" cy="${hy}" r="47" stroke="none"/></g>`;
+// Os anéis: um por cor, de fora para dentro, cada um com uma abertura (em graus, a contar de cima). A bola do centro está sempre lá.
+const OPEN = [[14, 57], [-50, -11], [8, 52], [-45, 14], [20, 66]];
+export function rings(colors) {
+  const n = colors.length, step = n < 4 ? 64 : n === 4 ? 51 : 47, width = step * .71;
+  const ring = (color, i) => {
+    const r = 300 - width / 2 - step * i, at = (deg) => `${(Math.sin(deg * Math.PI / 180) * r).toFixed(1)} ${(-Math.cos(deg * Math.PI / 180) * r).toFixed(1)}`;
+    return `<path class="${color}" d="M${at(OPEN[i][1])}A${r.toFixed(1)} ${r.toFixed(1)} 0 1 1 ${at(OPEN[i][0])}"/>`;
   };
-  return new Raw(`<svg class="leque" viewBox="-640 -860 1500 860" stroke-width="70" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${colors.map(v).join('')}</svg>`);
+  return new Raw(`<svg class="aneis" viewBox="-300 -300 600 300" fill="none" stroke-width="${width.toFixed(1)}" stroke-linecap="round" aria-hidden="true">${colors.map(ring).join('')}<circle r="${n < 4 ? 60 : 48}"/></svg>`);
 }
-// Um V por treino do objetivo: com cor quando está feito.
-export const goalFan = (done, goal) => fan(Array.from({ length: goal }, (_, i) => i < done ? ['treino', 'pilates', 'ceu', 'claro'][i % 4] : 'apagado'));
+// Um anel por treino do objetivo: com cor quando está feito.
+export const goalRings = (done, goal) => rings(Array.from({ length: goal }, (_, i) => i < done ? ['treino', 'pilates', 'fisio'][i % 3] : 'apagado'));
 
 export const studio = () => process.env.STUDIO_NAME || 'O Meu Estúdio';
 // Com o nome da marca aparece o logótipo; com outro nome, o nome escrito.
-export const brand = (white) => studio().trim().toLowerCase() === 'leve'
-  ? html`<img src="/marca/leve-${white ? 'branco' : 'cor'}.svg" width="349" height="145" alt="Leve">` : studio();
+export const brand = (white) => studio().trim().toLowerCase() === 'core'
+  ? html`<img src="/marca/core-${white ? 'branco' : 'cor'}.svg" width="373" height="101" alt="Core">` : studio();
 export const initials = (n) => n.trim().split(/\s+/).filter((_, i, a) => i === 0 || i === a.length - 1).map((w) => [...w][0].toUpperCase()).join('');
 export const avatar = (n, cls = '') => html`<span class="avatar ${cls}" aria-hidden="true">${initials(n)}</span>`;
 

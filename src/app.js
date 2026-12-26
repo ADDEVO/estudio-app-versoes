@@ -35,7 +35,7 @@ export function makeApp(db, mailer, { sms = false } = {}) {
     const name = studio(), theme = L.settings().theme;
     res.type('application/manifest+json').send(JSON.stringify({
       name, short_name: name.slice(0, 12), start_url: '/', display: 'standalone', lang: 'pt-PT',
-      background_color: '#f2f5f1', theme_color: '#f2f5f1',
+      background_color: '#faf6f9', theme_color: '#faf6f9',
       icons: [192, 512].map((n) => ({ src: `/icon-${theme}-${n}.png`, sizes: `${n}x${n}`, type: 'image/png' })),
     }));
   });

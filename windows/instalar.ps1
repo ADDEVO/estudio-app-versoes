@@ -136,10 +136,11 @@ function PrepararCodigo {
 }
 
 # Na instalação só se pergunta o que é mesmo preciso. O resto está em "Configurar a app".
+# A marca Core (versão 9) entra uma só vez. Quem escolheu outro nome, sem ser Leve, fica com ele.
+function NomeNovo($cfg) { [bool]($cfg['STUDIO_NAME'] -and (-not $cfg['MARCA'] -or ($cfg['MARCA'] -eq 'leve' -and $cfg['STUDIO_NAME'] -eq 'Leve'))) }
 function PrepararConfig($cfg) {
-    # A versão 7 trouxe o nome Leve. Entra uma só vez: quem o mudar depois fica com o que escolheu.
-    if ($cfg['STUDIO_NAME'] -and -not $cfg['MARCA']) { $cfg['STUDIO_NAME'] = 'Leve' }
-    $cfg['MARCA'] = 'leve'
+    if (NomeNovo $cfg) { $cfg['STUDIO_NAME'] = 'Core' }
+    $cfg['MARCA'] = 'core'
     if (-not $cfg['STUDIO_NAME']) { Titulo 'O teu estúdio' }
     while (-not $cfg['STUDIO_NAME']) { $cfg['STUDIO_NAME'] = Perguntar 'Nome do estúdio' '' }
     if (-not $cfg['PORT']) {

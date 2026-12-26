@@ -223,7 +223,8 @@ function NumeroDaVersao($pasta) {
 }
 # A app mostra isto em Definições.
 function GravarEstado($estado, $numero) {
-    $j = [ordered]@{ estado = $estado; numero = $numero; verificado = (Get-Date -Format 'yyyy-MM-ddTHH:mm'); configurar = $true; instalador = "$Versoes/latest/download/INSTALAR-ESTUDIO.zip" } | ConvertTo-Json
+    $automatica = [bool](Get-ScheduledTask -TaskName $TarefaAtualizar -ErrorAction SilentlyContinue).Settings.Enabled
+    $j = [ordered]@{ estado = $estado; numero = $numero; verificado = (Get-Date -Format 'yyyy-MM-ddTHH:mm'); configurar = $true; automatica = $automatica; instalador = "$Versoes/latest/download/INSTALAR-ESTUDIO.zip" } | ConvertTo-Json
     [IO.File]::WriteAllText((Join-Path $Base 'atualizacao.json'), $j, (New-Object Text.UTF8Encoding($false)))
 }
 function VersaoPublicada {
@@ -340,6 +341,9 @@ function TrocarVersao($cfg) {
 
 # Corre com a conta do sistema. Por isso só usa este ficheiro, guardado numa pasta onde só administradores escrevem.
 function InstalarAtualizacoes {
+    # Se as atualizações da noite foram desligadas de propósito, continuam desligadas.
+    $antiga = Get-ScheduledTask -TaskName $TarefaAtualizar -ErrorAction SilentlyContinue
+    $desligada = $antiga -and -not $antiga.Settings.Enabled
     $copia = Join-Path $Base 'bin/instalar.ps1'
     Copy-Item (Join-Path $Origem 'windows/instalar.ps1') $copia -Force
     $acao = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$([IO.Path]::GetFullPath($copia))`" -Atualizar"
@@ -350,6 +354,7 @@ function InstalarAtualizacoes {
     $def = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 1)
     $quem = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest
     Register-ScheduledTask -TaskName $TarefaAtualizar -Action $acao -Trigger $quando -Settings $def -Principal $quem -Force | Out-Null
+    if ($desligada) { Disable-ScheduledTask -TaskName $TarefaAtualizar | Out-Null }
     GravarEstado 'atual' (NumeroDaVersao (Join-Path $Base 'app'))
 }
 
@@ -467,6 +472,48 @@ function MudarEmail($cfg) {
     AplicarConfig $cfg
     Nota 'O Gmail aceitou. A partir de agora a app envia emails.'
 }
+function PedirTwilio($conta, $chave, $caminho, $corpo) {
+    $cab = @{ Authorization = 'Basic ' + [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("${conta}:$chave")) }
+    $url = "https://api.twilio.com/2010-04-01/Accounts/$conta$caminho.json"
+    if ($corpo) { Invoke-RestMethod $url -Method Post -Headers $cab -Body $corpo -TimeoutSec 30 | Out-Null }
+    else { Invoke-RestMethod $url -Headers $cab -TimeoutSec 30 | Out-Null }
+}
+function MudarSms($cfg) {
+    Titulo 'SMS'
+    Nota 'A app envia um SMS 24 horas antes de cada aula, através da Twilio. Cada SMS é pago por ti à Twilio.'
+    Nota 'Copia o "Account SID" e o "Auth Token" da página inicial de https://console.twilio.com'
+    $conta = Perguntar 'Account SID (Enter para voltar, "nao" para desligar os SMS)' ''
+    if (-not $conta) { return }
+    if ($conta -match '^n[aã]o$') {
+        foreach ($k in 'TWILIO_ACCOUNT_SID', 'TWILIO_AUTH_TOKEN') { $cfg.Remove($k) }
+        AplicarConfig $cfg
+        Nota 'SMS desligados.'
+        return
+    }
+    $chave = (PerguntarSegredo 'Auth Token (não aparece no ecrã)').Trim()
+    if ($conta -notmatch '^AC[0-9a-fA-F]{32}$' -or $chave -notmatch '^[0-9a-zA-Z]{20,}$') { throw 'O Account SID ou o Auth Token não estão completos. Os SMS ficaram como estavam.' }
+    Nota 'A confirmar com a Twilio...'
+    try { PedirTwilio $conta $chave '' $null }
+    catch {
+        if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -in 401, 403, 404) { throw 'A Twilio não aceitou esses dados. Os SMS ficaram como estavam.' }
+        throw "Não consegui ligar à Twilio. Os SMS ficaram como estavam. ($($_.Exception.Message))"
+    }
+    $para = (Perguntar 'O teu telemóvel, para receberes um SMS de teste (Enter para saltar)' '') -replace '[^\d+]', ''
+    if ($para) {
+        if ($para -match '^9\d{8}$') { $para = "+351$para" }
+        # O mesmo remetente que a app usa: até 11 letras ou números, sem acentos.
+        $de = ([string]$cfg['STUDIO_NAME']).Normalize([Text.NormalizationForm]::FormD) -replace '[^A-Za-z0-9 ]', ''
+        $de = $de.Substring(0, [Math]::Min(11, $de.Length)).Trim()
+        if ($de -notmatch '[A-Za-z]') { $de = 'Estudio' }
+        try { PedirTwilio $conta $chave '/Messages' @{ To = $para; From = $de; Body = 'Teste da app de marcacoes: os SMS estao a funcionar.' } }
+        catch { throw "A Twilio não enviou o SMS de teste. Confirma o número, o saldo e se a conta já não é de experiência. Os SMS ficaram como estavam. ($($_.ErrorDetails.Message))" }
+        Nota 'SMS de teste pedido. Deve chegar dentro de um minuto.'
+    }
+    $cfg['TWILIO_ACCOUNT_SID'] = $conta
+    $cfg['TWILIO_AUTH_TOKEN'] = $chave
+    AplicarConfig $cfg
+    Nota 'A partir de agora a app envia os lembretes por SMS.'
+}
 # Quem está a usar este ecrã, mesmo que a permissão de administrador tenha sido dada com outra conta.
 function UtilizadorDoEcra {
     $p = Get-CimInstance Win32_Process -Filter "Name='explorer.exe' AND SessionId=$((Get-Process -Id $PID).SessionId)" | Select-Object -First 1
@@ -564,6 +611,7 @@ function MenuConfigurar {
             Nota "3  Email: $(if ($cfg['MAIL_FROM']) { $cfg['MAIL_FROM'] } else { 'por configurar' })"
             Nota "4  Cópias noutra pasta: $(if (Test-Path $copias) { (Get-Content $copias -Raw -Encoding UTF8).Trim() } else { 'por configurar' })"
             Nota '5  Recuperar uma cópia de segurança'
+            Nota "6  SMS: $(if ($cfg['TWILIO_ACCOUNT_SID']) { 'ligado' } else { 'por configurar' })"
             $r = Perguntar 'Escreve o número (Enter para fechar)' ''
             if (-not $r) { return }
             try {
@@ -573,7 +621,8 @@ function MenuConfigurar {
                     '3' { MudarEmail $cfg }
                     '4' { CopiasForaDoDisco }
                     '5' { RecuperarCopia $cfg }
-                    default { Aviso 'Escreve um número de 1 a 5.' }
+                    '6' { MudarSms $cfg }
+                    default { Aviso 'Escreve um número de 1 a 6.' }
                 }
             } catch { Aviso $_.Exception.Message }
         }
@@ -610,7 +659,8 @@ function Instalar {
     EscolherVersao
     TrocarVersao $cfg
     InstalarAtualizacoes
-    Nota 'A app está a funcionar. A partir de agora atualiza-se sozinha durante a noite.'
+    if ((Get-ScheduledTask -TaskName $TarefaAtualizar).Settings.Enabled) { Nota 'A app está a funcionar. A partir de agora atualiza-se sozinha durante a noite.' }
+    else { Nota 'A app está a funcionar. As atualizações automáticas continuam desligadas.' }
 
     # Ligado à corrente, o computador deixa de adormecer (o ecrã pode apagar-se).
     & powercfg.exe /change standby-timeout-ac 0

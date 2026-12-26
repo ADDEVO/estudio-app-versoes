@@ -1,11 +1,20 @@
 import { randomUUID } from 'node:crypto';
 import { tx } from './db.js';
+import { normPhone } from './auth.js';
 import { makePacks } from './packs.js';
 import { FORMAT, MODALITY, classLabel, fail } from './tipos.js';
 import { addDays, addMin, fmtDay, hour, isDay, isTime, monday, now, weekday } from './time.js';
 
 export * from './tipos.js';
+const SMS_HOURS = 24;
 const when = (c) => `${fmtDay(c.starts)}, às ${hour(c.starts)}`;
+
+// Sem acentos: com eles, cada SMS leva menos letras e custa mais.
+export function smsText(c, studio, phone) {
+  const plain = (s) => s.normalize('NFD').replace(/\p{M}/gu, '').replace(/[^\x20-\x7e]/g, '');
+  const text = `${studio.slice(0, 30)}: lembrete da tua aula de ${(c.title || classLabel(c)).slice(0, 40)}, ${fmtDay(c.starts)}, as ${hour(c.starts)}.`;
+  return plain(text + (phone ? ` Se nao puderes vir, avisa: ${phone}` : '')).slice(0, 160);
+}
 
 export function makeLogic(db, notify) {
   const one = (sql, ...a) => db.prepare(sql).get(...a);
@@ -16,7 +25,12 @@ export function makeLogic(db, notify) {
   function atomic(fn) {
     const mails = [];
     const r = tx(db, () => fn((userId, subject, text, path = '/minhas') => mails.push([userId, subject, text, path])));
-    for (const [id, ...m] of mails) notify(one('SELECT * FROM users WHERE id=?', id), ...m);
+    for (const [id, subject, text, path] of mails) {
+      const u = one('SELECT * FROM users WHERE id=?', id);
+      // Quem ainda não criou conta não consegue abrir a aula: o botão leva-o a pedir o link.
+      if (u.pw) notify(u, subject, text, path);
+      else notify(u, subject, `${text}\n\nAinda não tens conta. Pede o link com este email para a criares e veres as tuas aulas.`, '/recuperar');
+    }
     return r;
   }
 
@@ -35,7 +49,7 @@ export function makeLogic(db, notify) {
     AND k.starts < ? AND k.ends > ?`, userId, c.id, c.ends, c.starts);
   const deadline = (c) => addMin(c.starts, -60 * settings().cancelHours);
 
-  function book(classId, userId, { byStaff = false } = {}) {
+  function book(classId, userId, { byStaff = false, quiet = false } = {}) {
     return atomic((mail) => {
       const c = one('SELECT * FROM classes WHERE id=?', classId);
       if (!c || c.cancelled) fail('Esta aula já não está disponível.');
@@ -50,16 +64,17 @@ export function makeLogic(db, notify) {
       const status = full ? 'espera' : byStaff || settings().autoConfirm ? 'confirmada' : 'pendente';
       // Quem marca em cima da hora acabou de receber a confirmação: não precisa de lembrete.
       const reminded = c.starts <= addMin(now(), 60 * reminderHours()) ? 1 : 0;
+      const sms = c.starts <= addMin(now(), 60 * SMS_HOURS) ? 'nao' : '';
       // Na lista de espera ainda não se desconta nada.
       const passId = full ? null : pass?.id ?? null;
-      if (mine) run('UPDATE bookings SET status=?, reminded=?, pass_id=? WHERE id=?', status, reminded, passId, mine.id);
-      else run('INSERT INTO bookings (class_id,user_id,status,reminded,pass_id) VALUES (?,?,?,?,?)', classId, userId, status, reminded, passId);
+      if (mine) run('UPDATE bookings SET status=?, reminded=?, sms=?, pass_id=? WHERE id=?', status, reminded, sms, passId, mine.id);
+      else run('INSERT INTO bookings (class_id,user_id,status,reminded,sms,pass_id) VALUES (?,?,?,?,?,?)', classId, userId, status, reminded, sms, passId);
       const [subject, text] = {
         confirmada: ['Marcação confirmada', 'A tua marcação está confirmada.'],
         pendente: ['Pedido de marcação recebido', 'Recebemos o teu pedido. Avisamos quando o estúdio confirmar.'],
         espera: ['Estás na lista de espera', 'A aula está cheia. Avisamos se abrir uma vaga.'],
       }[status];
-      mail(userId, subject, `${text}\n\n${classLabel(c)}\n${when(c)}`, `/aulas/${c.id}`);
+      if (!quiet) mail(userId, subject, `${text}\n\n${classLabel(c)}\n${when(c)}`, `/aulas/${c.id}`);
       return status;
     });
   }
@@ -215,7 +230,7 @@ export function makeLogic(db, notify) {
       run('DELETE FROM logins WHERE user_id=?', userId);
       run('DELETE FROM resets WHERE user_id=?', userId);
       run(`DELETE FROM passes WHERE user_id=? AND status='pedido'`, userId);
-      run(`UPDATE users SET name='Conta apagada', email=?, phone='', bio='', pw='', reminders=0, deleted=1 WHERE id=?`, `apagada-${userId}`, userId);
+      run(`UPDATE users SET name='Conta apagada', email=?, phone='', bio='', pw='', invited_at=NULL, reminders=0, deleted=1 WHERE id=?`, `apagada-${userId}`, userId);
     });
   }
 
@@ -232,6 +247,25 @@ export function makeLogic(db, notify) {
       }
       return list.length;
     });
+  }
+
+  // Envia um SMS 24 horas antes. Cada marcação é assinalada antes do envio, para nunca sair em duplicado.
+  async function dueSms(send, studio) {
+    const list = all(`SELECT b.id bid, u.phone, c.* FROM bookings b JOIN classes c ON c.id=b.class_id JOIN users u ON u.id=b.user_id
+      WHERE b.status='confirmada' AND b.sms='' AND c.cancelled=0 AND u.reminders=1 AND u.deleted=0 AND c.starts>? AND c.starts<=? ORDER BY c.starts`,
+      now(), addMin(now(), 60 * SMS_HOURS));
+    let sent = 0;
+    for (const c of list) {
+      const to = normPhone(c.phone);
+      if (!to || to.startsWith('+3512')) continue; // sem telemóvel; se for acrescentado a tempo, ainda sai
+      if (!run(`UPDATE bookings SET sms='enviado' WHERE id=? AND sms='' AND status='confirmada'`, c.bid).changes) continue;
+      try { await send(to, smsText(c, studio, settings().phone)); sent++; }
+      catch (e) {
+        run(`UPDATE bookings SET sms='falhou' WHERE id=?`, c.bid);
+        console.error('Falhou o envio de um SMS:', e.message);
+      }
+    }
+    return sent;
   }
 
   function cancelClass(id, user, following) {
@@ -252,5 +286,5 @@ export function makeLogic(db, notify) {
     });
   }
 
-  return { one, all, run, settings, book, cancelOwn, markOwn, staffAction, createClasses, editClass, markAll, cancelClass, deleteAccount, dueReminders, canManage, deadline, clash, ...P };
+  return { one, all, run, settings, book, cancelOwn, markOwn, staffAction, createClasses, editClass, markAll, cancelClass, deleteAccount, dueReminders, dueSms, canManage, deadline, clash, ...P };
 }

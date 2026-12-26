@@ -16,6 +16,12 @@ export const digest = (t) => createHash('sha256').update(t).digest('hex');
 export const normEmail = (e) => String(e || '').trim().toLowerCase();
 export const validEmail = (e) => e.length <= 200 && /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(e);
 
+// Número internacional, ou '' se não for válido. Sem indicativo, é português.
+export function normPhone(p) {
+  const n = String(p || '').replace(/[^\d+]/g, '').replace(/^00/, '+');
+  return /^[29]\d{8}$/.test(n) ? `+351${n}` : /^351[29]\d{8}$/.test(n) ? `+${n}` : /^\+[1-9]\d{7,14}$/.test(n) ? n : '';
+}
+
 // Cria a primeira conta de administração a partir de ADMIN_EMAIL e ADMIN_PASSWORD.
 // Se já houver uma, não faz nada: as variáveis podem ser apagadas depois.
 export async function firstAdmin(db, env = process.env) {

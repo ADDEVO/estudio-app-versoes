@@ -106,6 +106,11 @@ Verificar 'muda o endereço' { (LerEnv "$base\.env")['APP_URL'] -eq 'https://mar
 $antes = Get-Content "$base\.env" -Raw
 Menu '3', 'teste@example.com' 'errada'
 Verificar 'um email que não funciona não é gravado' { (Get-Content "$base\.env" -Raw) -eq $antes }
+# Dados inventados, com o formato certo.
+$falso = '0123456789abcdef' * 2
+Menu '6', "AC$falso" $falso
+Verificar 'dados errados da Twilio não são gravados' { (Get-Content "$base\.env" -Raw) -eq $antes }
+Verificar 'a Twilio responde e recusa' { $script:respostas = New-Object Collections.Queue (, @("AC$falso")); $script:segredos = New-Object Collections.Queue (, @($falso)); $e = ''; try { MudarSms (LerEnv "$base\.env") } catch { $e = "$_" }; $e -match 'não aceitou esses dados' }
 Verificar 'o Gmail responde e recusa uma palavra-passe errada' { try { EntrarNoGmail 'conta.de.teste.inexistente@gmail.com' 'abcdabcdabcdabcd'; $false } catch { Write-Host $_; "$_" -match 'não aceitou o endereço' } }
 $copia = (Get-ChildItem "$base\copias\estudio-*.db")[0].FullName
 Menu '5', "$raiz\package.json", '5', $copia, 'nao'
@@ -137,6 +142,11 @@ Principal
 Verificar 'atualizou sem perguntas e manteve os dados' { (Entrar) -and (Pagina) -match 'Estúdio Novo' -and (ProcessoDaApp).ProcessId -ne $antes -and -not (Test-Path "$base\app.velho") }
 Menu '4', 'nao'
 Verificar 'desligou a cópia externa' { -not (Get-ScheduledTask -TaskName 'EstudioApp - Copias' -ErrorAction SilentlyContinue) }
+
+Disable-ScheduledTask -TaskName 'EstudioApp - Atualizar' | Out-Null
+Principal
+Verificar 'as atualizações desligadas continuam desligadas depois do INSTALAR' { -not (Get-ScheduledTask -TaskName 'EstudioApp - Atualizar').Settings.Enabled -and -not (Get-Content "$base\atualizacao.json" -Raw | ConvertFrom-Json).automatica }
+Enable-ScheduledTask -TaskName 'EstudioApp - Atualizar' | Out-Null
 
 Write-Host '##### ATUALIZAR SOZINHA'
 $n = Instalada

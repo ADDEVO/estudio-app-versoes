@@ -32,6 +32,10 @@
    Sem email configurado, a app funciona, mas não envia avisos nem lembretes. Se alguém se
    esquecer da palavra-passe, a administração cria um link na página do aluno.
 
+   SMS: para lembrar os alunos por SMS, 24 horas antes da aula, cria uma conta em https://www.twilio.com,
+   carrega saldo e abre "Configurar a app", opção 6. Cada SMS é pago à Twilio. Uma conta de
+   experiência não chega: não aceita o nome do estúdio como remetente.
+
 5. CÓPIAS DE SEGURANÇA
    A app faz uma por dia e guarda 30 dias. Em "Configurar a app", opção 4, indica uma pasta do
    OneDrive ou do Google Drive, para haver uma cópia fora deste computador. Aí ficam até 90 dias.
@@ -60,3 +64,4 @@ O QUE FICA NO COMPUTADOR
 DESLIGAR A APP
    No "Agendador de Tarefas" do Windows, desativa e termina a tarefa "EstudioApp".
    Para desligar só as atualizações automáticas, desativa a tarefa "EstudioApp - Atualizar".
+   Continua desligada mesmo que voltes a correr o INSTALAR.

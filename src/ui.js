@@ -43,6 +43,8 @@ export const studio = () => process.env.STUDIO_NAME || 'O Meu Estúdio';
 export const initials = (n) => n.trim().split(/\s+/).filter((_, i, a) => i === 0 || i === a.length - 1).map((w) => [...w][0].toUpperCase()).join('');
 export const avatar = (n, cls = '') => html`<span class="avatar ${cls}" aria-hidden="true">${initials(n)}</span>`;
 
+// O número (ID) de cada pessoa na app.
+export const num = (id) => `N.º ${id}`;
 export const post = (action, label, cls = '', extra = '') =>
   html`<form method="post" action="${action}">${extra}<button class="${cls}">${label}</button></form>`;
 export const hidden = (name, value) => html`<input type="hidden" name="${name}" value="${value}">`;

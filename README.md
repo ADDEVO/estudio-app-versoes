@@ -47,6 +47,8 @@ Cada computador instala a versão na noite seguinte. Alterações ao próprio in
 - **Professores:** agenda no mesmo calendário, criar aulas em vários dias da semana, presenças e ficha de cada aluno.
 - **Administração:** o mesmo para todos os professores, mais definições do estúdio (morada, contactos, cor, regras).
 - **Packs e mensalidades:** a administração cria e edita o que vende; o aluno pede na app e o estúdio ativa e regista o pagamento. As aulas são descontadas ao marcar e devolvidas ao cancelar. Não há pagamento online nem faturação.
+- **Clientes sem conta:** a administração cria a ficha (nome, email, telemóvel) e associa-a às aulas. A pessoa recebe um convite por email para criar conta. Até lá aparece na agenda com outra cor. Cada pessoa tem um número.
+- Lembrete por SMS 24 horas antes da aula, só com a Twilio configurada. Quem é inscrito a menos de 24 horas não recebe.
 - Lembretes por email, só com o email configurado: pelo menos 24 horas antes, e sempre 12 horas antes do prazo para cancelar.
 
 ## Regras

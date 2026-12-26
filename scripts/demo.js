@@ -15,6 +15,8 @@ const sofia = user('Sofia Matos', 'sofia@demo.pt', 'professor');
 const rui = user('Rui Lopes', 'rui@demo.pt', 'professor');
 const people = ['Ana Reis', 'Bruno Dias', 'Carla Pinto', 'Duarte Melo', 'Eva Costa', 'Filipe Sá', 'Inês Rocha']
   .map((n, i) => user(n, i ? `aluno${i + 1}@demo.pt` : 'ana@demo.pt', 'aluno'));
+// Inscritos pelo estúdio que ainda não criaram conta.
+for (const [i, n] of [[2, 'Marta Lima'], [5, 'Tomás Vaz']]) people.splice(i, 0, Number(L.run(`INSERT INTO users (name,email,phone,pw) VALUES (?,?,?,'')`, n, `${n.split(' ')[0].toLowerCase()}@demo.pt`, '910 000 00' + i).lastInsertRowid));
 const start = addDays(monday(today()), -7);
 let k = 0;
 for (const [k, v] of Object.entries({ address: 'Rua do Exemplo 12, Lisboa', phone: '210 000 000', contact_email: 'ola@demo.pt' })) L.run('UPDATE settings SET value=? WHERE key=?', v, k);
@@ -44,7 +46,7 @@ for (const p of [
   { name: 'Mensalidade 2x por semana', kind: 'mensal', weekly: 2, price: '65', format: 'grupo' },
   { name: 'Mensalidade livre', kind: 'mensal', price: '95' },
 ]) L.savePlan(p);
-const [ana, bruno, carla, duarte, eva] = people;
+const [ana, bruno, , carla, duarte, , eva] = people;
 L.sell(ana, 1, { starts: addDays(today(), -5), method: 'mbway' });
 // Na demonstração, a Ana tem muitas aulas marcadas: só quatro contam para o pack.
 L.run('UPDATE bookings SET pass_id=NULL WHERE pass_id=1 AND id NOT IN (SELECT id FROM bookings WHERE pass_id=1 ORDER BY id LIMIT 4)');

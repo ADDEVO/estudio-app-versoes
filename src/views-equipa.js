@@ -1,12 +1,23 @@
 import { FORMAT, MODALITY, THEMES, kind } from './logic.js';
-import { avatar, calendar, check, field, hidden, html, icon, parts, post, pwNew } from './ui.js';
+import { avatar, calendar, check, field, hidden, html, icon, num, parts, post, pwNew } from './ui.js';
 import { chip, name, seats, tile } from './views.js';
 import { studentPacks } from './views-packs.js';
 import { fmtDate, fmtDay, hour, minutes, now, today } from './time.js';
 
-export function agendaPage({ month, day, days, list, pending, unmarked, week, packRequests }) {
+const SHOWN = 8;
+const nameTags = (l = []) => l.length > 0 && html`<span class="nomes">${l.slice(0, SHOWN).map((b) => html`<span class="${b.account ? '' : 'sem-conta'}">${b.name}${!b.account && html`<span class="oculto"> (sem conta)</span>`}</span>`)}${l.length > SHOWN && html`<span>+${l.length - SHOWN}</span>`}</span>`;
+const noAccount = (x) => !x && html`<span class="estado sem-conta">Sem conta</span>`;
+// Dados de uma pessoa nova. `same` é quem já tem o mesmo telemóvel.
+const clientForm = (action, v = {}, label) => html`<form class="form" method="post" action="${action}">${field('Nome', 'name', html`required maxlength="80" value="${v.name}"`)}
+<div class="par">${field('Email', 'email', html`type="email" required maxlength="200" value="${v.email}"`, 'Recebe aqui o convite para criar conta.')}
+${field('Telemóvel', 'phone', html`type="tel" maxlength="20" value="${v.phone}"`, 'Opcional.')}</div>
+${v.same && html`<label class="opcao"><input type="checkbox" name="mesmo" value="1"><span>É outra pessoa com o mesmo telemóvel<small>Por exemplo, mãe e filho.</small></span></label>`}<button>${label}</button></form>`;
+// Aproveita o que foi escrito na procura.
+const guess = (q) => q.includes('@') ? { email: q } : /^[+\d ]{6,}$/.test(q) ? { phone: q } : /\d/.test(q) ? {} : { name: q };
+
+export function agendaPage({ month, day, days, names, list, pending, unmarked, week, packRequests }) {
   const card = (c) => html`<a class="aula ${c.cancelled ? 'anulada' : ''}" href="/equipa/aulas/${c.id}"><span class="hora">${hour(c.starts)}<small>${minutes(c.starts, c.ends)} min</small></span>${tile(c)}
-<span class="info"><b>${name(c)}</b><span>${c.title && `${kind(c)} · `}${c.instructor}</span>${c.cancelled ? '' : seats(c)}</span>
+<span class="info"><b>${name(c)}</b><span>${c.title && `${kind(c)} · `}${c.instructor}</span>${c.cancelled ? '' : seats(c)}${!c.cancelled && nameTags(names[c.id])}</span>
 ${c.cancelled ? html`<span class="estado mau">Cancelada</span>` : c.pending ? html`<span class="estado espera">${c.pending} por confirmar</span>` : c.unmarked ? html`<span class="estado espera">${c.unmarked} por registar</span>`
     : c.format === 'individual' ? html`<span class="estado ${c.taken ? 'bom' : ''}">${c.taken ? 'Ocupada' : c.starts > now() ? 'Livre' : 'Sem marcação'}</span>` : ''}</a>`;
   return html`<header class="cabeca"><h1>Agenda</h1><a class="btn" href="/equipa/nova${day >= today() ? `?dia=${day}` : ''}">Criar aulas</a></header>
@@ -15,12 +26,12 @@ ${packRequests > 0 && html`<a class="seguinte aviso-pack" href="/admin/packs">${
 ${pending.length > 0 && html`<section class="painel destaque"><h2>Pedidos por confirmar</h2>${pending.map((b) => html`<div class="aula"><span class="info"><b>${b.student}</b><span>${name(b)}, ${fmtDay(b.starts)}, ${hour(b.starts)}</span></span>
 ${post(`/equipa/marcacoes/${b.id}/confirmar`, 'Confirmar', 'mini')}${post(`/equipa/marcacoes/${b.id}/recusar`, 'Recusar', 'claro mini')}</div>`)}</section>`}
 <div class="marcar">${calendar({ base: '/equipa', month, day, days, legend: 'equipa' })}
-<section class="lista" aria-live="polite"><h2>${fmtDay(day)}</h2>${list.length ? parts(list).map(([part, l]) => html`<h3>${part}</h3>${l.map(card)}`)
+<section class="lista" aria-live="polite"><h2>${fmtDay(day)}</h2>${list.some((c) => !c.cancelled && names[c.id]) && html`<p class="legenda nomes"><span>Com conta</span><span class="sem-conta">Ainda sem conta</span></p>`}${list.length ? parts(list).map(([part, l]) => html`<h3>${part}</h3>${l.map(card)}`)
     : html`<div class="nada"><p>Sem aulas neste dia.</p>${day >= today() && html`<a class="btn" href="/equipa/nova?dia=${day}">Criar aula neste dia</a>`}</div>`}
 ${unmarked.length > 0 && html`<h3>Presenças por registar</h3>${unmarked.slice(0, 5).map((c) => html`<a class="aula" href="/equipa/aulas/${c.id}"><span class="info"><b>${name(c)}</b><span>${fmtDay(c.starts)}, ${hour(c.starts)}</span></span><span class="estado espera">${c.n}</span></a>`)}`}</section></div>`;
 }
 
-export function classPage({ c, people, students, s }) {
+export function classPage({ c, people, everyone, found, q, v, admin, s }) {
   const past = c.starts <= now();
   const u = (b, a) => `/equipa/marcacoes/${b.id}/${a}`;
   const actions = (b) => c.cancelled ? '' : b.status === 'pendente' && !past ? [post(u(b, 'confirmar'), 'Confirmar', 'mini'), post(u(b, 'recusar'), 'Recusar', 'claro mini')]
@@ -31,10 +42,15 @@ export function classPage({ c, people, students, s }) {
 <header class="cabeca">${tile(c)}<div><h1>${name(c)}</h1><p>${fmtDay(c.starts)}, ${hour(c.starts)} às ${hour(c.ends)}, com ${c.instructor}</p></div></header>
 ${c.cancelled ? html`<p class="nota mau">Aula cancelada.</p>` : ''}
 <section class="painel"><header><h2>Inscritos: ${c.taken} de ${c.capacity}</h2>${toMark > 1 && post(`/equipa/aulas/${c.id}/todos`, 'Todos realizaram', 'mini')}</header>
-${people.length ? people.map((b) => html`<div class="aula">${avatar(b.name)}<span class="info"><b><a href="/equipa/alunos/${b.user_id}">${b.name}</a></b><span>${b.phone || b.email}${b.attendance_by === 'aluno' && ' · registado pelo aluno'}</span>${s.packs && b.status !== 'espera' && html`<span>${b.pass || 'Sem pack: paga à parte'}</span>`}</span>${chip(b)}${actions(b)}</div>`)
-    : html`<p class="nada">Ainda ninguém marcou.</p>`}
-${!past && !c.cancelled && students.length > 0 && html`<form class="emlinha" method="post" action="/equipa/aulas/${c.id}/inscrever"><label class="campo">Inscrever aluno<select name="user_id" required><option value="">Escolher</option>
-${students.map((x) => html`<option value="${x.id}">${x.name} (${x.email})</option>`)}</select></label><button>Inscrever</button></form>`}</section>
+${people.length ? people.map((b) => html`<div class="aula">${avatar(b.name, b.account ? '' : 'sem-conta')}<span class="info"><b><a href="/equipa/alunos/${b.user_id}">${b.name}</a></b><span>${num(b.user_id)} · ${b.phone || b.email}${b.attendance_by === 'aluno' && ' · registado pelo aluno'}</span>${s.packs && b.status !== 'espera' && html`<span>${b.pass || 'Sem pack: paga à parte'}</span>`}${b.sms === 'enviado' ? html`<span>Lembrete por SMS enviado</span>` : b.sms === 'falhou' && html`<span>O SMS não foi enviado</span>`}</span>${noAccount(b.account)}${chip(b)}${actions(b)}</div>`)
+    : html`<p class="nada">Ainda ninguém marcou.</p>`}</section>
+${!past && !c.cancelled && html`<section class="painel" id="associar"><h2>Associar pessoa</h2>
+<form class="emlinha" method="get" action="/equipa/aulas/${c.id}#associar"><label class="campo">Procurar quem já existe<input type="search" name="q" value="${q}" list="pessoas" required autocomplete="off" placeholder="Nome, email, telemóvel ou número"></label><button>Procurar</button></form>
+<datalist id="pessoas">${everyone.map((x) => html`<option value="${x.name} (${num(x.id)})">`)}</datalist>
+${found.map((x) => html`<div class="aula">${avatar(x.name, x.pw ? '' : 'sem-conta')}<span class="info"><b>${x.name}</b><span>${num(x.id)} · ${x.phone || x.email}</span></span>${noAccount(x.pw)}
+${x.inside ? html`<span class="estado">Já está na aula</span>` : post(`/equipa/aulas/${c.id}/inscrever`, 'Associar', 'mini', hidden('user_id', x.id))}</div>`)}
+${q && !found.length && html`<p class="nota">Ninguém encontrado com "${q}".${admin ? ' Podes criar um novo cliente.' : ' Pede à administração para criar o cliente.'}</p>`}
+${admin && html`<details ${(v || (q && !found.length)) && 'open'}><summary>Associar novo cliente</summary><p>Fica logo na aula. Se o email já existir na app, é associada essa pessoa.</p>${clientForm(`/equipa/aulas/${c.id}/novo`, v || guess(q), 'Criar e associar')}</details>`}</section>`}
 ${!past && !c.cancelled && html`<section class="painel"><h2>Alterar aula</h2><form class="form" method="post" action="/equipa/aulas/${c.id}/editar">
 ${field('Nome da aula (opcional)', 'title', html`maxlength="60" value="${c.title}" placeholder="${kind(c)}"`)}
 ${c.format === 'grupo' && field('Lotação', 'capacity', html`type="number" required min="${Math.max(1, c.taken)}" max="100" value="${c.capacity}"`)}<button>Guardar</button></form>
@@ -59,16 +75,28 @@ ${field('Horários seguidos', 'slots', html`type="number" min="1" max="20" value
 ${field('Durante quantas semanas', 'weeks', html`type="number" min="1" max="52" value="${v.weeks || 1}"`)}</fieldset><button>Criar aulas</button></form>`;
 }
 
-export const studentsPage = ({ students, q }) => html`<h1>Alunos</h1><form class="emlinha" method="get" action="/equipa/alunos"><label class="campo">Procurar<input type="search" name="q" value="${q}" placeholder="Nome, email ou telemóvel"></label><button>Procurar</button></form>
-${students.length ? students.map((x) => html`<a class="aula" href="/equipa/alunos/${x.id}">${avatar(x.name)}<span class="info"><b>${x.name}</b><span>${x.phone || x.email}</span></span>
+export const studentsPage = ({ students, q, v, admin, without, pending }) => html`<h1>Alunos</h1>
+${admin && html`<section class="painel"><details ${v && 'open'}><summary>Novo cliente</summary>${clientForm('/equipa/alunos', v, 'Criar cliente')}</details></section>`}
+<form class="emlinha" method="get" action="/equipa/alunos"><label class="campo">Procurar<input type="search" name="q" value="${q}" placeholder="Nome, email, telemóvel ou número"></label><button>Procurar</button></form>
+${(pending > 0 || without) && html`<div class="filtros"><a class="filtro" href="/equipa/alunos?q=${encodeURIComponent(q)}" ${!without && html`aria-current="true"`}>Todos</a><a class="filtro" href="/equipa/alunos?semconta=1&q=${encodeURIComponent(q)}" ${without && html`aria-current="true"`}>Sem conta (${pending})</a></div>`}
+${students.length ? students.map((x) => html`<a class="aula" href="/equipa/alunos/${x.id}">${avatar(x.name, x.pw ? '' : 'sem-conta')}<span class="info"><b>${x.name}</b><span>${num(x.id)} · ${x.phone || x.email}</span></span>${noAccount(x.pw)}
 <span class="resumo"><b>${x.month}</b>este mês</span><span class="resumo ${x.missed ? 'mau' : ''}"><b>${x.missed}</b>${x.missed === 1 ? 'falta' : 'faltas'}</span></a>`)
-  : html`<p class="nada">${q ? 'Nenhum aluno corresponde à pesquisa.' : 'Ainda não há alunos. Partilha o endereço da app para criarem conta.'}</p>`}`;
+  : html`<p class="nada">${q || without ? 'Nenhum aluno corresponde à pesquisa.' : 'Ainda não há alunos. Cria um cliente ou partilha o endereço da app.'}</p>`}`;
 
-export const studentPage = ({ x, list, done, month, missed, admin, link, s, passes, plans }) => html`<p class="voltar"><a href="/equipa/alunos">${icon('esquerda')}Alunos</a></p>
-<header class="cabeca">${avatar(x.name, 'grande')}<div><h1>${x.name}</h1><p>Conta criada em ${fmtDate(x.created_at.slice(0, 10))}</p></div></header>
+const waitingBox = ({ x, link, canInvite }) => html`<section class="painel aguarda"><header><h2>Ainda não criou conta</h2>${noAccount(false)}</header>
+<p>${x.invited_at ? `Último convite enviado em ${fmtDate(x.invited_at)}.` : 'Ainda não recebeu convite.'} Pode estar nas aulas na mesma.</p>
+${canInvite ? post(`/equipa/alunos/${x.id}/convite`, x.invited_at ? 'Enviar outra vez' : 'Enviar convite por email', 'claro') : html`<p class="fino">Para enviar convites, configura o email e o endereço na internet em "Configurar a app".</p>`}
+${link ? html`<label class="campo">Link para criar conta<input readonly value="${link}"><small>Envia-o só a esta pessoa. É válido durante 7 dias e só funciona uma vez.</small></label>`
+    : html`<details><summary>Enviar o link por mensagem</summary><p>Cria um link para lhe enviares, por exemplo por WhatsApp.</p>${post(`/equipa/alunos/${x.id}/link`, 'Criar link', 'claro')}</details>`}
+<details><summary>Corrigir dados</summary>${clientForm(`/equipa/alunos/${x.id}/dados`, x, 'Guardar')}</details>
+<details><summary>Apagar cliente</summary><p>Sai das aulas marcadas e os dados são apagados. Não dá para voltar atrás.</p>${post(`/equipa/alunos/${x.id}/apagar`, 'Sim, apagar', 'perigo')}</details></section>`;
+
+export const studentPage = ({ x, list, done, month, missed, admin, link, canInvite, s, passes, plans }) => html`<p class="voltar"><a href="/equipa/alunos">${icon('esquerda')}Alunos</a></p>
+<header class="cabeca">${avatar(x.name, x.pw ? 'grande' : 'grande sem-conta')}<div><h1>${x.name}</h1><p>${num(x.id)} · ${x.pw ? 'Conta criada' : 'Inscrito(a)'} em ${fmtDate(x.created_at.slice(0, 10))}</p></div></header>
 <dl class="numeros"><div><dt>Este mês</dt><dd>${month}</dd></div><div><dt>Total realizado</dt><dd>${done}</dd></div><div><dt>Faltas</dt><dd>${missed}</dd></div></dl>
 <section class="painel"><h2>Contacto</h2><p><a href="mailto:${x.email}">${x.email}</a></p>${x.phone && html`<p><a href="tel:${x.phone.replace(/[^\d+]/g, '')}">${x.phone}</a></p>`}
-${admin && resetBox(`/equipa/alunos/${x.id}/link`, link)}</section>
+${admin && x.pw && resetBox(`/equipa/alunos/${x.id}/link`, link)}</section>
+${admin && !x.pw && waitingBox({ x, link, canInvite })}
 ${(admin || s.packs) && studentPacks({ x, list: passes, plans, admin })}
 <section class="painel"><h2>Aulas</h2>${list.length ? list.map((b) => html`<div class="aula"><span class="data"><b>${Number(b.starts.slice(8, 10))}</b>${fmtDate(b.starts).split(' de ')[1].slice(0, 3)}</span><span class="info"><b>${name(b)}</b><span>${hour(b.starts)} · ${b.instructor}</span></span>${chip(b)}</div>`) : html`<p class="nada">Ainda não marcou nenhuma aula.</p>`}</section>`;
 
@@ -79,10 +107,10 @@ const resetBox = (action, link) => link
 const versionBox = ({ version: v, updates: u }) => v && html`<section class="painel"><h2>Versão</h2><p>Versão ${v.numero}, de ${fmtDate(v.data)}.</p>
 ${u?.estado === 'falhou' && html`<p class="aviso espera">A versão ${u.numero} não arrancou neste computador. Ficou a anterior, que está a funcionar. A app volta a atualizar-se quando sair a seguinte.</p>`}
 ${u?.estado === 'instalador' && html`<p class="aviso espera">A versão ${u.numero} precisa de ser instalada por ti. <a href="${u.instalador}">Descarrega o instalador</a> no computador do estúdio e abre-o. Os dados mantêm-se.</p>`}
-${u && html`<p class="fino">A app atualiza-se sozinha durante a noite. ${u.verificado && `Última verificação: ${fmtDate(u.verificado)}, às ${hour(u.verificado)}.`}</p>`}
+${u && html`<p class="fino">${u.automatica === false ? 'As atualizações automáticas estão desligadas.' : 'A app atualiza-se sozinha durante a noite.'} ${u.verificado && `Última verificação: ${fmtDate(u.verificado)}, às ${hour(u.verificado)}.`}</p>`}
 ${u?.configurar && html`<p class="fino">Para mudar o nome do estúdio, o endereço na internet, o email ou as cópias de segurança, abre "Configurar a app" no ambiente de trabalho do computador do estúdio.</p>`}</section>`;
 
-export const adminPage = ({ s, team, links = {}, about = {} }) => html`<h1>Definições</h1><form class="form criar" method="post" action="/admin/definicoes">
+export const adminPage = ({ s, team, links = {}, about = {}, mailReady, sms }) => html`<h1>Definições</h1><form class="form criar" method="post" action="/admin/definicoes">
 <fieldset class="painel"><legend>Estúdio</legend>${field('Morada', 'address', html`maxlength="160" value="${s.address}"`, 'Aparece nas aulas, com ligação ao mapa.')}
 <div class="par">${field('Telefone', 'phone', html`type="tel" maxlength="20" value="${s.phone}"`)}${field('Email de contacto', 'contact_email', html`type="email" maxlength="120" value="${s.contactEmail}"`)}</div>
 <div class="par">${field('Nome da empresa ou titular', 'legal_name', html`maxlength="120" value="${s.legalName}"`)}${field('NIF', 'nif', html`inputmode="numeric" maxlength="9" value="${s.nif}"`)}</div>
@@ -95,4 +123,6 @@ ${field('Prazo para cancelar (horas antes)', 'cancel_hours', html`type="number" 
 ${t.role === 'professor' && html`<div class="largo">${resetBox(`/admin/professores/${t.id}/link`, links[t.id])}</div>`}</div>`)}
 <details><summary>Adicionar professor</summary><form class="form" method="post" action="/admin/professores">${field('Nome', 'name', html`required maxlength="80"`)}
 ${field('Email', 'email', html`type="email" required`)}${field('Palavra-passe inicial', 'password', pwNew, 'Pelo menos 8 caracteres. O professor pode mudá-la no perfil.')}<button>Adicionar professor</button></form></details></section>
+<section class="painel"><h2>Avisos aos alunos</h2><p>Email: ${mailReady ? 'ligado' : 'por configurar'}.</p>${sms && html`<p>SMS 24 horas antes da aula: ligado.</p>`}
+${about.updates?.configurar && !mailReady && html`<p class="fino">Configura-se em "Configurar a app", no ambiente de trabalho do computador do estúdio.</p>`}</section>
 ${versionBox(about)}`;

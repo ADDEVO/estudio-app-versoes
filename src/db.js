@@ -106,8 +106,11 @@ export function openDb(path = dbPath()) {
   add('users', 'reminders', 'INTEGER NOT NULL DEFAULT 1');
   add('users', 'privacy_at', 'TEXT');
   add('users', 'deleted', 'INTEGER NOT NULL DEFAULT 0');
+  add('users', 'invited_at', 'TEXT');
   add('classes', 'title', `TEXT NOT NULL DEFAULT ''`);
   add('bookings', 'reminded', 'INTEGER NOT NULL DEFAULT 0');
+  // '' por enviar, 'nao' não precisa, 'enviado' ou 'falhou'
+  add('bookings', 'sms', `TEXT NOT NULL DEFAULT ''`);
   add('bookings', 'pass_id', 'INTEGER REFERENCES passes(id)');
   db.exec('CREATE INDEX IF NOT EXISTS bookings_pass ON bookings(pass_id)');
   return db;

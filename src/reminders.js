@@ -1,8 +1,14 @@
 import { makeLogic } from './logic.js';
+import { studio } from './ui.js';
 
-export function startReminders(db, mailer) {
+export function startReminders(db, mailer, sms) {
   const L = makeLogic(db, mailer);
-  const tick = () => { try { L.dueReminders(); L.warnPasses(); } catch (e) { console.error('Os lembretes falharam:', e.message); } };
+  const tick = async () => {
+    try {
+      if (mailer.ready) { L.dueReminders(); L.warnPasses(); }
+      if (sms) await L.dueSms(sms, studio());
+    } catch (e) { console.error('Os lembretes falharam:', e.message); }
+  };
   tick();
   setInterval(tick, 10 * 6e4).unref();
 }

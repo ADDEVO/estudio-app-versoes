@@ -1,0 +1,60 @@
+﻿APP DE MARCAÇÕES NO TEU COMPUTADOR (WINDOWS 10 OU 11, 64 BITS)
+
+1. INSTALAR
+   - Clica com o botão direito no zip e escolhe "Extrair tudo".
+   - Na pasta que aparecer, faz duplo clique em INSTALAR.
+   - Se o Windows mostrar um aviso azul: "Mais informações", "Executar mesmo assim".
+   - Aceita o pedido de permissão e responde às perguntas. Enter salta o que ainda não tens.
+   No fim, a app abre em http://localhost:3080 (o instalador diz se a porta for outra).
+
+2. EXPERIMENTAR NO TELEMÓVEL
+   - No ambiente de trabalho, abre "Testar no telemovel" e segue o link que acaba em trycloudflare.com.
+   - É só para testar: o link muda de cada vez e desliga-se quando fechas a janela.
+
+3. ENDEREÇO FIXO PARA OS ALUNOS
+   Precisas de um domínio teu e de uma conta em https://dash.cloudflare.com
+   a) Adiciona o domínio à Cloudflare e muda os servidores de nomes (nameservers) onde o compraste.
+      Se o domínio já tem site ou email, confirma antes que a Cloudflare copiou todos os registos DNS.
+   b) Em Networking > Tunnels, carrega em "Create a tunnel", dá-lhe um nome e escolhe Windows.
+      Copia o comando que aparece. Não o partilhes com ninguém.
+   c) Corre outra vez o INSTALAR.bat. Escreve o endereço público (por exemplo
+      https://marcacoes.oteuestudio.pt) e cola o comando quando ele o pedir.
+   d) Na Cloudflare, abre o túnel, "Routes" > "Add route" > "Published application".
+      Escolhe o subdomínio e o domínio, e em "Service URL" escreve http://localhost:3080
+
+4. EMAIL
+   Cria uma palavra-passe de aplicação em https://myaccount.google.com/apppasswords
+   (a conta Google precisa da verificação em dois passos) e corre outra vez o INSTALAR.bat.
+   Pode não estar disponível em contas Google de empresa.
+
+   Sem email configurado, a app funciona, mas não envia avisos nem lembretes. Se alguém se
+   esquecer da palavra-passe, a administração cria um link na página do aluno.
+
+5. CÓPIAS DE SEGURANÇA
+   A app faz uma por dia e guarda 30 dias. Indica no instalador uma pasta do OneDrive ou do
+   Google Drive, para haver uma cópia fora deste computador. Aí ficam até 90 dias.
+   As cópias têm dados pessoais dos alunos: não uses uma pasta partilhada com outras pessoas.
+   Para recuperar noutro computador: corre lá o INSTALAR.bat e indica o ficheiro da cópia.
+
+6. ATUALIZAÇÕES
+   A app atualiza-se sozinha durante a noite (às 4h10). Os dados mantêm-se. Se a versão nova não
+   arrancar, a anterior é reposta. Em Definições vês a versão instalada e a última verificação.
+   Para atualizar já, corre outra vez o INSTALAR: ele vai buscar a versão mais recente.
+   Convém fazê-lo também de poucos em poucos meses, porque só assim se atualizam o Node.js e o túnel.
+
+7. ANTES DE ABRIR AOS ALUNOS
+   Entra com a conta de administração e, em Definições, preenche a morada, os contactos, o nome
+   e o NIF do estúdio e escolhe a cor. Lê a página "Privacidade" (link no fundo da app) e
+   confirma que está certa para o teu caso.
+   Em Packs, cria os packs e mensalidades que vendes. Se não criares nenhum, a app funciona sem eles.
+
+O QUE FICA NO COMPUTADOR
+   - Tudo em C:\ProgramData\EstudioApp (só administradores e a própria app têm acesso).
+   - A app arranca com o Windows, mesmo sem ninguém entrar, e volta a arrancar se parar.
+   - Ligado à corrente, o computador deixa de entrar em suspensão. Num portátil, não feches a tampa.
+   - Se algo correr mal, o registo está em C:\ProgramData\EstudioApp\logs\app.log
+     e o das atualizações em C:\ProgramData\EstudioApp\atualizar.log
+
+DESLIGAR A APP
+   No "Agendador de Tarefas" do Windows, desativa e termina a tarefa "EstudioApp".
+   Para desligar só as atualizações automáticas, desativa a tarefa "EstudioApp - Atualizar".

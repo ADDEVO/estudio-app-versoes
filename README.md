@@ -1,0 +1,65 @@
+# App de marcações: Pilates e treino personalizado
+
+Aulas de grupo e individuais, com contas de aluno, professor e administração.
+
+## Experimentar
+
+Precisa do Node.js 22.13 ou mais recente.
+
+```bash
+npm install
+```
+```bash
+npm run demo
+```
+```bash
+DB_PATH=./data/demo.db npm start
+```
+
+Abrir http://localhost:3000. Palavra-passe de todas as contas: `demo1234`
+
+- `ana@demo.pt`: aluna
+- `sofia@demo.pt`: professora
+- `admin@demo.pt`: administração
+
+Não uses a base de dados de demonstração em produção.
+
+## Pôr online
+
+- **Num computador Windows sempre ligado, sem mensalidade:** [windows/LEIA-ME.txt](windows/LEIA-ME.txt)
+- **No Railway:** [RAILWAY.md](RAILWAY.md)
+
+Noutro alojamento: usar o `Dockerfile` com um disco persistente em `/data` e uma só instância, e definir as variáveis de `.env.example`.
+
+## Publicar uma versão
+
+Os computadores com Windows vão buscar as versões ao repositório público `ADDEVO/estudio-app-versoes`, que só tem uma fotografia deste código, sem histórico.
+
+1. Aumentar `numero` e acertar `data` em `versao.json`.
+2. Copiar os ficheiros deste repositório para o `main` do público (`git archive HEAD | tar x -C ../estudio-app-versoes`).
+3. Lá, o GitHub corre todos os testes, incluindo a instalação e a atualização num Windows real. Só publica se passarem.
+
+Cada computador instala a versão na noite seguinte. Alterações ao próprio instalador (`windows/`) ou à versão do Node.js só chegam quando alguém volta a correr o INSTALAR.
+
+## O que tem
+
+- **Alunos:** início com a próxima aula, um só calendário com as aulas abertas, lista de espera com posição, histórico de treinos e perfil (dados, lembretes, email, palavra-passe, descarregar dados, apagar conta).
+- **Professores:** agenda no mesmo calendário, criar aulas em vários dias da semana, presenças e ficha de cada aluno.
+- **Administração:** o mesmo para todos os professores, mais definições do estúdio (morada, contactos, cor, regras).
+- **Packs e mensalidades:** a administração cria e edita o que vende; o aluno pede na app e o estúdio ativa e regista o pagamento. As aulas são descontadas ao marcar e devolvidas ao cancelar. Não há pagamento online nem faturação.
+- Lembretes por email, só com o email configurado: pelo menos 24 horas antes, e sempre 12 horas antes do prazo para cancelar.
+
+## Regras
+
+- Uma aula individual tem sempre um só lugar; "horários seguidos" cria vários de uma vez.
+- Aula cheia: lista de espera. Se alguém cancela dentro do prazo, entra o primeiro da lista. Depois do prazo, a vaga fica para quem a marcar primeiro.
+- O professor só gere as suas aulas; a administração gere todas.
+- O professor regista "Treino realizado" ou "Faltou" depois de a aula começar. Em Definições pode permitir-se que o aluno também o faça.
+
+- Um pack tem N aulas e uma validade; uma mensalidade dura um mês, com ou sem limite de aulas por semana. Podem servir só para uma modalidade ou tipo de aula.
+- Se houver mais do que um válido, usa-se primeiro a mensalidade e depois o pack que acaba mais cedo.
+- Em Packs escolhe-se se é obrigatório ter pack para marcar (por defeito, não) e se uma falta conta como aula usada (por defeito, sim).
+
+## Código
+
+`src/logic.js` regras de marcação · `src/app.js` rotas · `src/packs.js` packs e mensalidades · `src/ui.js` calendário e peças comuns · `src/views.js` páginas do aluno · `src/views-equipa.js` páginas da equipa · `src/db.js` base de dados · `npm test` testes

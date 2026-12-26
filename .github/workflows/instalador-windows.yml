@@ -1,0 +1,56 @@
+name: Testar e publicar
+on:
+  pull_request:
+    paths: ['windows/**', 'versao.json', 'package*.json', 'test/instalador.ps1', '.github/workflows/instalador-windows.yml']
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: instalador-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  pacote:
+    # No repositório privado só corre nos pedidos de alteração. No público corre a cada versão.
+    if: github.event_name != 'push' || github.repository == 'ADDEVO/estudio-app-versoes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm test
+      - run: sh windows/fazer-zip.sh
+      - uses: actions/upload-artifact@v4
+        with: { name: dist, path: dist, if-no-files-found: error }
+  instalar:
+    needs: pacote
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: dist, path: dist }
+      - name: Instalar, atualizar e repor
+        shell: powershell
+        run: ./test/instalador.ps1
+  publicar:
+    needs: instalar
+    if: github.event_name == 'push' && github.repository == 'ADDEVO/estudio-app-versoes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: dist, path: dist }
+      - name: Publicar, se ainda não estiver publicada
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          N=$(jq -er .numero dist/versao.json)
+          if gh release view "v$N" >/dev/null 2>&1; then echo "A versão $N já está publicada."; exit 0; fi
+          gh release create "v$N" dist/app.zip dist/versao.json dist/INSTALAR-ESTUDIO.zip --target "$GITHUB_SHA" --latest --title "Versão $N" --notes "Instala-se sozinha nos computadores que já têm a app. Para a primeira instalação, descarrega INSTALAR-ESTUDIO.zip."

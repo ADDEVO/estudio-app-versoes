@@ -1,0 +1,463 @@
+import express from 'express';
+import { fileURLToPath } from 'node:url';
+import { appUrl } from './config.js';
+import { checkPw, digest, hashPw, newToken, normEmail, validEmail } from './auth.js';
+import { ics } from './ics.js';
+import { FORMAT, MODALITY, THEMES, UserError, makeLogic } from './logic.js';
+import { addDays, fmtDate, gridOf, isDay, isMonth, monday, now, today } from './time.js';
+import { layout, studio } from './ui.js';
+import * as V from './views.js';
+import * as E from './views-equipa.js';
+import * as K from './views-packs.js';
+import { updates, version } from './versao.js';
+
+const DAYS30 = 30 * 864e5;
+const root = (p) => fileURLToPath(new URL(p, import.meta.url));
+
+export function makeApp(db, mailer) {
+  const L = makeLogic(db, mailer);
+  const app = express();
+  const prod = process.env.NODE_ENV === 'production';
+  app.disable('x-powered-by');
+  app.set('trust proxy', Number(process.env.TRUST_PROXY || 0));
+
+  app.use((req, res, next) => {
+    res.set({
+      'Content-Security-Policy': "default-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'",
+      'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin',
+    });
+    next();
+  });
+  app.get('/saude', (req, res) => { L.one('SELECT 1 x'); res.send('ok'); });
+  app.get('/manifest.webmanifest', (req, res) => {
+    const name = studio(), theme = L.settings().theme;
+    res.type('application/manifest+json').send(JSON.stringify({
+      name, short_name: name.slice(0, 12), start_url: '/', display: 'standalone', lang: 'pt-PT',
+      background_color: '#ffffff', theme_color: '#ffffff',
+      icons: [192, 512].map((n) => ({ src: `/icon-${theme}-${n}.png`, sizes: `${n}x${n}`, type: 'image/png' })),
+    }));
+  });
+  app.use(express.static(root('../public')));
+  for (const f of ['figtree', 'gabarito']) app.use('/font', express.static(root(`../node_modules/@fontsource-variable/${f}/files`), { maxAge: '30d' }));
+  app.use(express.urlencoded({ extended: false, limit: '20kb' }));
+
+  const cookies = (req) => Object.fromEntries((req.headers.cookie || '').split(';').map((c) => c.trim().split('=')).filter((c) => c.length === 2));
+  const cookieOpts = { httpOnly: true, sameSite: 'lax', secure: prod, path: '/' };
+
+  app.use((req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    // Proteção CSRF: só aceitar formulários enviados pela própria app.
+    if (req.method === 'POST') {
+      const site = req.headers['sec-fetch-site'], origin = req.headers.origin;
+      let ok = !site || site === 'same-origin';
+      if (!site && origin) { try { ok = new URL(origin).host === req.headers.host; } catch { ok = false; } }
+      if (!ok) return res.status(403).send('Pedido recusado.');
+      req.body ||= {};
+    }
+    const c = cookies(req);
+    req.token = c.sessao;
+    req.user = c.sessao && L.one(`SELECT u.* FROM logins l JOIN users u ON u.id=l.user_id
+      WHERE l.token=? AND l.expires>?`, digest(c.sessao), Date.now());
+    if (c.aviso) {
+      try { req.flash = JSON.parse(Buffer.from(c.aviso, 'base64url')); } catch { /* aviso inválido: ignorar */ }
+      res.clearCookie('aviso', cookieOpts);
+    }
+    res.page = (title, body, status = 200, flash = req.flash) =>
+      res.status(status).send(layout({ user: req.user, path: req.path, title, flash, body, s: L.settings() }));
+    res.go = (to, text, ok = true) => {
+      if (text) res.cookie('aviso', Buffer.from(JSON.stringify({ text, ok })).toString('base64url'), { ...cookieOpts, maxAge: 60000 });
+      res.redirect(303, to);
+    };
+    next();
+  });
+
+  const signIn = (res, id) => {
+    const t = newToken();
+    L.run('DELETE FROM logins WHERE expires<?', Date.now());
+    L.run('INSERT INTO logins VALUES (?,?,?)', digest(t), id, Date.now() + DAYS30);
+    res.cookie('sessao', t, { ...cookieOpts, maxAge: DAYS30 });
+  };
+
+  // Limite de tentativas por chave, em memória.
+  const hits = new Map();
+  const limited = (key, max, ms = 15 * 60000) => {
+    const t = Date.now();
+    if (hits.size > 5000) for (const [k, h] of hits) if (h.until < t) hits.delete(k);
+    let h = hits.get(key);
+    if (!h || h.until < t) hits.set(key, h = { n: 0, until: t + ms });
+    return ++h.n > max;
+  };
+  const LIMIT = 'Demasiadas tentativas. Espera 15 minutos e tenta de novo.';
+
+  const newUser = async (b, role) => {
+    const name = String(b.name || '').trim().slice(0, 80), email = normEmail(b.email), pw = String(b.password || '');
+    if (!name || !validEmail(email)) throw new UserError('Indica o nome e um email válido.');
+    if (pw.length < 8 || pw.length > 200) throw new UserError('A palavra-passe tem de ter pelo menos 8 caracteres.');
+    const hash = await hashPw(pw);
+    if (L.one('SELECT 1 x FROM users WHERE email=?', email)) throw new UserError('Já existe uma conta com este email.');
+    return Number(L.run('INSERT INTO users (name,email,phone,pw,role) VALUES (?,?,?,?,?)', name, email,
+      String(b.phone || '').trim().slice(0, 20), hash, role).lastInsertRowid);
+  };
+  const back = (e) => { if (!(e instanceof UserError)) throw e; return { ok: false, text: e.message }; };
+
+  app.get('/', (req, res) => req.user ? res.go(req.user.role === 'aluno' ? '/inicio' : '/equipa') : res.page('Entrar', V.loginPage()));
+  app.post('/entrar', async (req, res) => {
+    const email = normEmail(req.body.email);
+    const err = (t, s) => res.page('Entrar', V.loginPage({ email }), s, { ok: false, text: t });
+    if (limited(`login:${req.ip}`, 50) || limited(`login:${req.ip}:${email}`, 10)) return err(LIMIT, 429);
+    const u = L.one('SELECT id,pw FROM users WHERE email=?', email);
+    if (!await checkPw(String(req.body.password || '').slice(0, 200), u?.pw)) return err('Email ou palavra-passe errados.', 401);
+    signIn(res, u.id);
+    res.go('/');
+  });
+  app.get('/registar', (req, res) => res.page('Criar conta', V.registerPage()));
+  app.post('/registar', async (req, res) => {
+    try {
+      if (limited(`reg:${req.ip}`, 20)) throw new UserError(LIMIT);
+      if (!req.body.privacidade) throw new UserError('Para criares conta, confirma que leste a política de privacidade.');
+      const id = await newUser(req.body, 'aluno');
+      L.run('UPDATE users SET privacy_at=? WHERE id=?', new Date().toISOString(), id);
+      signIn(res, id);
+      res.go('/horario', 'Conta criada. Escolhe a tua primeira aula.');
+    } catch (e) { const f = back(e); res.page('Criar conta', V.registerPage(req.body), 400, f); }
+  });
+  app.post('/sair', (req, res) => {
+    if (req.token) L.run('DELETE FROM logins WHERE token=?', digest(req.token));
+    res.clearCookie('sessao', cookieOpts);
+    res.go('/');
+  });
+  const mailReady = mailer.ready !== false;
+  // Cria um link de uso único para definir a palavra-passe.
+  const resetToken = (id, ms) => {
+    const t = newToken();
+    L.run('DELETE FROM resets WHERE user_id=? OR expires<?', id, Date.now());
+    L.run('INSERT INTO resets VALUES (?,?,?)', digest(t), id, Date.now() + ms);
+    return `/nova-palavra-passe?token=${t}`;
+  };
+  app.get('/privacidade', (req, res) => res.page('Política de privacidade', V.privacyPage({ s: L.settings() })));
+  app.get('/recuperar', (req, res) => res.page('Recuperar acesso', V.forgotPage(L.settings(), mailReady)));
+  app.post('/recuperar', (req, res) => {
+    if (limited(`rec:${req.ip}`, 10)) return res.go('/recuperar', LIMIT, false);
+    const u = L.one('SELECT * FROM users WHERE deleted=0 AND email=?', normEmail(req.body.email));
+    if (u) {
+      mailer(u, 'Definir nova palavra-passe', `Abre este link para definires uma nova palavra-passe. É válido durante 1 hora.\n\n${appUrl()}${resetToken(u.id, 36e5)}\n\nSe não pediste isto, ignora este email.`);
+    }
+    res.go('/', 'Se existir uma conta com esse email, vais receber um link.');
+  });
+  app.get('/nova-palavra-passe', (req, res) => res.page('Nova palavra-passe', V.resetPage(req.query.token)));
+  app.post('/nova-palavra-passe', async (req, res) => {
+    const pw = String(req.body.password || ''), token = String(req.body.token || '');
+    if (pw.length < 8 || pw.length > 200) return res.page('Nova palavra-passe', V.resetPage(token), 400, { ok: false, text: 'A palavra-passe tem de ter pelo menos 8 caracteres.' });
+    const hash = await hashPw(pw);
+    const r = L.one('DELETE FROM resets WHERE token=? AND expires>? RETURNING user_id', digest(token), Date.now());
+    if (!r) return res.go('/recuperar', 'O link já não é válido. Pede um novo.', false);
+    L.run('UPDATE users SET pw=? WHERE id=?', hash, r.user_id);
+    L.run('DELETE FROM logins WHERE user_id=?', r.user_id);
+    res.go('/', 'Palavra-passe alterada. Já podes entrar.');
+  });
+
+  const need = (...roles) => (req, res, next) =>
+    !req.user ? res.go('/', 'Entra na tua conta para continuar.', false)
+      : roles.includes(req.user.role) ? next()
+      : res.page('Sem acesso', V.messagePage('Sem acesso', 'A tua conta não tem acesso a esta página.'), 403);
+  const student = need('aluno'), staff = need('professor', 'admin'), admin = need('admin');
+  const attempt = (res, to, fn) => {
+    try { res.go(to, fn()); } catch (e) { res.go(to, back(e).text, false); }
+  };
+
+  const TAKEN = `(SELECT count(*) FROM bookings b WHERE b.class_id=c.id AND b.status IN ('pendente','confirmada')) taken`;
+  const MINE = `(SELECT status FROM bookings b WHERE b.class_id=c.id AND b.user_id=? AND b.status IN ('pendente','confirmada','espera')) mine`;
+  const count = (id, cond, from = '') => L.one(`SELECT count(*) n FROM bookings b JOIN classes c ON c.id=b.class_id WHERE b.user_id=? AND b.status='confirmada' AND ${cond} AND c.starts>=?`, id, from).n;
+  const DONE = `b.attendance='realizada'`;
+  const stats = (id) => ({ month: count(id, DONE, today().slice(0, 7)), total: count(id, DONE), missed: count(id, `b.attendance='faltou'`) });
+  const hasRoom = (c) => !c.mine && c.taken < c.capacity;
+
+  app.get('/inicio', student, (req, res) => {
+    const id = req.user.id, t = now();
+    const next = L.one(`SELECT c.*, b.id, b.class_id, b.status, u.name instructor FROM bookings b JOIN classes c ON c.id=b.class_id JOIN users u ON u.id=c.instructor_id
+      WHERE b.user_id=? AND b.status IN ('confirmada','pendente') AND c.ends>? ORDER BY c.starts LIMIT 1`, id, t);
+    const open = L.all(`SELECT * FROM (SELECT c.*, u.name instructor, ${TAKEN}, ${MINE} FROM classes c JOIN users u ON u.id=c.instructor_id
+      WHERE c.cancelled=0 AND c.starts>?) WHERE mine IS NULL AND taken<capacity ORDER BY starts LIMIT 4`, id, t);
+    res.page('Início', V.homePage({ user: req.user, next, open, ...stats(id), s: L.settings(), passes: L.passes('p.user_id=?', id).filter((p) => ['ativo', 'gasto'].includes(p.state)) }));
+  });
+
+  // Calendário do aluno: só mostra aulas abertas pelo estúdio que ainda não começaram.
+  app.get('/horario', student, (req, res) => {
+    const id = req.user.id, t = now();
+    const modality = Object.hasOwn(MODALITY, req.query.modalidade ?? '') ? req.query.modalidade : '';
+    const format = Object.hasOwn(FORMAT, req.query.tipo ?? '') ? req.query.tipo : '';
+    const open = (from, to) => L.all(`SELECT c.*, u.name instructor, ${TAKEN}, ${MINE} FROM classes c JOIN users u ON u.id=c.instructor_id
+      WHERE c.cancelled=0 AND c.starts>? AND c.starts>=? AND c.starts<? AND (?='' OR c.modality=?) AND (?='' OR c.format=?) ORDER BY c.starts`,
+      id, t, from, to, modality, modality, format, format);
+    const asked = isDay(req.query.dia) ? req.query.dia : '';
+    // Sem dia pedido, abre logo no primeiro com vagas.
+    const upcoming = (from) => L.one(`SELECT starts FROM (SELECT c.*, ${TAKEN}, ${MINE} FROM classes c WHERE c.cancelled=0 AND c.starts>? AND c.starts>=?
+      AND (?='' OR c.modality=?) AND (?='' OR c.format=?)) WHERE mine IS NULL AND taken<capacity ORDER BY starts LIMIT 1`,
+      id, t, from, modality, modality, format, format)?.starts;
+    let month = asked ? asked.slice(0, 7) : isMonth(req.query.mes) ? req.query.mes : '';
+    if (!month) month = (upcoming('') || t).slice(0, 7);
+    const items = open(...gridOf(month));
+    const days = {};
+    for (const c of items) {
+      const d = days[c.starts.slice(0, 10)] ||= { open: 0, mine: false, total: 0 };
+      d.total++;
+      if (hasRoom(c)) d.open++;
+      if (c.mine === 'confirmada' || c.mine === 'pendente') d.mine = true;
+    }
+    const inMonth = Object.keys(days).filter((d) => d.startsWith(month));
+    const day = asked || inMonth.find((d) => days[d].open) || inMonth[0] || '';
+    // Próximo dia com vagas depois do que está a ser visto.
+    const next = upcoming(addDays(day || `${month}-01`, day ? 1 : 0)) || (items.some((c) => c.starts.startsWith(day || '-')) ? undefined : upcoming(''));
+    res.page('Marcar aula', V.schedulePage({ month, day, days, modality, format, next, list: items.filter((c) => c.starts.startsWith(day || '-')),
+      needPass: L.settings().requirePass && !L.passes('p.user_id=?', id).some((p) => ['ativo', 'futuro'].includes(p.state)),
+      kinds: L.all('SELECT DISTINCT modality, format FROM classes WHERE cancelled=0 AND starts>? ORDER BY modality, format', t) }));
+  });
+
+  const seen = (req) => L.one(`SELECT c.*, u.name instructor, u.bio, ${TAKEN}, ${MINE},
+    (SELECT id FROM bookings b WHERE b.class_id=c.id AND b.user_id=? AND b.status IN ('pendente','confirmada','espera')) booking,
+    (SELECT p.name FROM bookings b JOIN passes p ON p.id=b.pass_id WHERE b.class_id=c.id AND b.user_id=? AND b.status IN ('pendente','confirmada')) used_pass
+    FROM classes c JOIN users u ON u.id=c.instructor_id WHERE c.id=?`, req.user.id, req.user.id, req.user.id, Number(req.params.id));
+  const gone = (res) => res.page('Aula não encontrada', V.messagePage('Aula não encontrada', 'Esta aula já não existe.'), 404);
+  app.get('/aulas/:id', need('aluno', 'professor', 'admin'), (req, res) => {
+    if (req.user.role !== 'aluno') return res.go(`/equipa/aulas/${Number(req.params.id)}`);
+    const c = seen(req);
+    if (!c) return gone(res);
+    const deadline = L.deadline(c);
+    res.page('Aula', V.classDetailPage({ c, s: L.settings(), deadline, usedPass: c.used_pass, pass: L.check(req.user.id, c), canCancel: c.mine === 'pendente' || deadline > now(),
+      clash: !c.mine && L.clash(req.user.id, c),
+      position: c.mine === 'espera' && L.one(`SELECT count(*) n FROM bookings WHERE class_id=? AND status='espera' AND id<=?`, c.id, c.booking).n }));
+  });
+  app.get('/aulas/:id/aula.ics', student, (req, res) => {
+    const c = seen(req);
+    if (!c?.booking) return gone(res);
+    res.set('Content-Disposition', 'attachment; filename="aula.ics"').type('text/calendar; charset=utf-8')
+      .send(ics(c, { studio: studio(), address: L.settings().address, url: `${appUrl()}/aulas/${c.id}` }));
+  });
+  app.post('/aulas/:id/marcar', student, (req, res) => attempt(res, `/aulas/${Number(req.params.id)}`, () => ({
+    confirmada: 'Marcação confirmada.', pendente: 'Pedido enviado. O estúdio vai confirmar.', espera: 'Entraste na lista de espera.',
+  })[L.book(Number(req.params.id), req.user.id)]));
+
+  app.get('/minhas', student, (req, res) => {
+    const tab = req.query.ver === 'historico' ? 'historico' : '';
+    const list = L.all(`SELECT c.*, b.*, u.name instructor FROM bookings b JOIN classes c ON c.id=b.class_id JOIN users u ON u.id=c.instructor_id
+      WHERE b.user_id=? AND ${tab ? `b.status='confirmada' AND c.starts<=?` : `b.status IN ('pendente','confirmada','espera') AND c.starts>?`}
+      ORDER BY c.starts ${tab ? 'DESC' : 'ASC'} LIMIT 200`, req.user.id, now());
+    res.page('As minhas aulas', V.minePage({ tab, list, ...stats(req.user.id), ...L.settings() }));
+  });
+  app.post('/marcacoes/:id/cancelar', student, (req, res) => attempt(res, '/minhas', () => { L.cancelOwn(Number(req.params.id), req.user.id); return 'Marcação cancelada.'; }));
+  app.post('/marcacoes/:id/realizei', student, (req, res) => attempt(res, '/minhas?ver=historico', () => {
+    L.markOwn(Number(req.params.id), req.user.id, req.body.feito === '1');
+    return req.body.feito === '1' ? 'Treino marcado como realizado.' : 'Registo desfeito.';
+  }));
+
+  // ---------- Packs do aluno ----------
+  const PLANS = 'SELECT * FROM plans WHERE active=1 ORDER BY kind DESC, price';
+  app.get('/packs', student, (req, res) => res.page('Packs', K.packsPage({ list: L.passes('p.user_id=?', req.user.id), plans: L.all(PLANS), s: L.settings() })));
+  app.post('/packs/pedir', student, (req, res) => attempt(res, '/packs', () => { L.ask(req.user.id, req.body.plan_id); return 'Pedido enviado. Fica ativo quando o estúdio confirmar.'; }));
+  app.post('/packs/:id/desistir', student, (req, res) => attempt(res, '/packs', () => { L.refuse(Number(req.params.id), req.user.id); return 'Pedido cancelado.'; }));
+
+  // ---------- Perfil ----------
+  const anyone = need('aluno', 'professor', 'admin');
+  app.get('/perfil', anyone, (req, res) => res.page('Perfil', V.profilePage({ user: req.user, s: L.settings(), mailReady, ...stats(req.user.id) })));
+  const profile = (path, fn) => app.post(path, anyone, async (req, res) => {
+    try { res.go('/perfil', await fn(req, res)); } catch (e) { res.go('/perfil', back(e).text, false); }
+  });
+  const mustKnow = async (req) => {
+    if (limited(`pw:${req.user.id}`, 10)) throw new UserError(LIMIT);
+    if (!await checkPw(String(req.body.atual || '').slice(0, 200), req.user.pw)) throw new UserError('A palavra-passe atual está errada.');
+  };
+  profile('/perfil/dados', (req) => {
+    const name = String(req.body.name || '').trim().slice(0, 80);
+    if (!name) throw new UserError('Indica o teu nome.');
+    const isStudent = req.user.role === 'aluno';
+    L.run('UPDATE users SET name=?, phone=?, bio=?, reminders=? WHERE id=?', name, String(req.body.phone || '').trim().slice(0, 20),
+      isStudent ? '' : String(req.body.bio || '').trim().slice(0, 300), !isStudent || req.body.reminders ? 1 : 0, req.user.id);
+    return 'Dados guardados.';
+  });
+  profile('/perfil/email', async (req) => {
+    const email = normEmail(req.body.email);
+    if (!validEmail(email)) throw new UserError('Indica um email válido.');
+    await mustKnow(req);
+    if (L.one('SELECT 1 x FROM users WHERE email=? AND id<>?', email, req.user.id)) throw new UserError('Já existe uma conta com este email.');
+    L.run('UPDATE users SET email=? WHERE id=?', email, req.user.id);
+    L.run('DELETE FROM resets WHERE user_id=?', req.user.id);
+    return 'Email alterado.';
+  });
+  profile('/perfil/palavra-passe', async (req) => {
+    const pw = String(req.body.password || '');
+    if (pw.length < 8 || pw.length > 200) throw new UserError('A palavra-passe tem de ter pelo menos 8 caracteres.');
+    await mustKnow(req);
+    L.run('UPDATE users SET pw=? WHERE id=?', await hashPw(pw), req.user.id);
+    L.run('DELETE FROM resets WHERE user_id=?', req.user.id);
+    L.run('DELETE FROM logins WHERE user_id=? AND token<>?', req.user.id, digest(req.token));
+    return 'Palavra-passe alterada.';
+  });
+  app.post('/perfil/apagar', student, async (req, res) => {
+    try {
+      await mustKnow(req);
+      L.deleteAccount(req.user.id);
+      res.clearCookie('sessao', cookieOpts);
+      res.go('/', 'A tua conta foi apagada.');
+    } catch (e) { res.go('/perfil', back(e).text, false); }
+  });
+  app.get('/perfil/dados.json', anyone, (req, res) => {
+    const u = req.user;
+    res.set('Content-Disposition', 'attachment; filename="os-meus-dados.json"').type('json').send(JSON.stringify({
+      nome: u.name, email: u.email, telemovel: u.phone, apresentacao: u.bio || undefined, conta_criada: u.created_at, politica_de_privacidade_lida: u.privacy_at, lembretes: !!u.reminders,
+      marcacoes: L.all(`SELECT c.starts inicio, c.ends fim, c.modality modalidade, c.format tipo, c.title nome, b.status estado, b.attendance presenca, b.created_at marcada_em
+        FROM bookings b JOIN classes c ON c.id=b.class_id WHERE b.user_id=? ORDER BY c.starts`, u.id),
+      packs: L.passes('p.user_id=?', u.id).map((p) => ({ nome: p.name, estado: p.state, inicio: p.starts, fim: p.ends, aulas: p.credits, aulas_usadas: p.used, preco_euros: p.price / 100, pago_em: p.paid_on, forma_de_pagamento: p.method })),
+    }, null, 2));
+  });
+
+  // ---------- Equipa ----------
+  app.get('/equipa', staff, (req, res) => {
+    const all = req.user.role === 'admin' ? 1 : 0, id = req.user.id, t = now();
+    const day = isDay(req.query.dia) ? req.query.dia : isMonth(req.query.mes) ? (t.startsWith(req.query.mes) ? today() : `${req.query.mes}-01`) : today();
+    const month = day.slice(0, 7);
+    const items = L.all(`SELECT c.*, u.name instructor, ${TAKEN},
+      (SELECT count(*) FROM bookings b WHERE b.class_id=c.id AND b.status='pendente' AND c.starts>?) pending,
+      (SELECT count(*) FROM bookings b WHERE b.class_id=c.id AND b.status='confirmada' AND b.attendance IS NULL AND c.ends<=?) unmarked
+      FROM classes c JOIN users u ON u.id=c.instructor_id WHERE c.starts>=? AND c.starts<? AND (?=1 OR c.instructor_id=?) ORDER BY c.starts`,
+      t, t, ...gridOf(month), all, id);
+    const days = {};
+    for (const c of items) if (!c.cancelled) {
+      const d = days[c.starts.slice(0, 10)] ||= { open: 0, total: 0 };
+      d.total++;
+      if (c.taken < c.capacity) d.open++;
+    }
+    const pending = L.all(`SELECT c.*, b.id, s.name student FROM bookings b JOIN classes c ON c.id=b.class_id JOIN users s ON s.id=b.user_id
+      WHERE b.status='pendente' AND c.starts>? AND (?=1 OR c.instructor_id=?) ORDER BY c.starts`, t, all, id);
+    const unmarked = L.all(`SELECT c.*, count(*) n FROM bookings b JOIN classes c ON c.id=b.class_id WHERE b.status='confirmada' AND b.attendance IS NULL
+      AND c.cancelled=0 AND c.ends<=? AND (?=1 OR c.instructor_id=?) GROUP BY c.id ORDER BY c.starts DESC`, t, all, id);
+    const m = monday(today());
+    const week = L.one(`SELECT count(*) n, coalesce(sum(capacity),0) cap, coalesce(sum(taken),0) taken FROM (SELECT c.capacity, ${TAKEN} FROM classes c
+      WHERE c.cancelled=0 AND c.starts>=? AND c.starts<? AND (?=1 OR c.instructor_id=?))`, m, addDays(m, 7), all, id);
+    res.page('Agenda', E.agendaPage({ month, day, days, list: items.filter((c) => c.starts.startsWith(day)), pending, unmarked, week,
+      packRequests: all ? L.one(`SELECT count(*) n FROM passes WHERE status='pedido'`).n : 0 }));
+  });
+  const newPage = (req, res, v, flash) => res.page('Criar aulas', E.newClassPage({ user: req.user, v,
+    teachers: L.all(`SELECT id,name FROM users WHERE role IN ('professor','admin') ORDER BY name`) }), flash ? 400 : 200, flash);
+  app.get('/equipa/nova', staff, (req, res) => newPage(req, res, { day: isDay(req.query.dia) ? req.query.dia : '' }));
+  app.post('/equipa/nova', staff, (req, res) => {
+    try {
+      const n = L.createClasses(req.body, req.user);
+      res.go(`/equipa?dia=${req.body.day}`, n === 1 ? 'Aula criada.' : `${n} aulas criadas.`);
+    } catch (e) { newPage(req, res, req.body, back(e)); }
+  });
+  app.get('/equipa/aulas/:id', staff, (req, res) => {
+    const c = L.one(`SELECT c.*, u.name instructor, ${TAKEN} FROM classes c JOIN users u ON u.id=c.instructor_id WHERE c.id=?`, Number(req.params.id));
+    if (!c || !L.canManage(req.user, c)) return res.page('Aula não encontrada', V.messagePage('Aula não encontrada', 'Esta aula não existe ou é de outro professor.'), 404);
+    const people = L.all(`SELECT b.*, u.name, u.email, u.phone, (SELECT name FROM passes p WHERE p.id=b.pass_id) pass FROM bookings b JOIN users u ON u.id=b.user_id WHERE b.class_id=?
+      AND b.status IN ('confirmada','pendente','espera') ORDER BY b.status='espera', b.id`, c.id);
+    const inside = new Set(people.map((p) => p.user_id));
+    const students = L.all(`SELECT id,name,email FROM users WHERE role='aluno' AND deleted=0 ORDER BY name`).filter((s) => !inside.has(s.id));
+    res.page('Aula', E.classPage({ c, people, students, s: L.settings() }));
+  });
+  app.post('/equipa/aulas/:id/inscrever', staff, (req, res) => attempt(res, `/equipa/aulas/${Number(req.params.id)}`, () => {
+    const c = L.one('SELECT * FROM classes WHERE id=?', Number(req.params.id));
+    if (!c || !L.canManage(req.user, c)) throw new UserError('Só podes gerir as tuas próprias aulas.');
+    const s = L.one(`SELECT id FROM users WHERE id=? AND role='aluno' AND deleted=0`, Number(req.body.user_id) || 0);
+    if (!s) throw new UserError('Escolhe um aluno.');
+    return L.book(c.id, s.id, { byStaff: true }) === 'espera' ? 'Aula cheia: o aluno ficou na lista de espera.' : 'Aluno inscrito.';
+  }));
+  app.post('/equipa/aulas/:id/editar', staff, (req, res) => attempt(res, `/equipa/aulas/${Number(req.params.id)}`, () => { L.editClass(Number(req.params.id), req.user, req.body); return 'Aula alterada.'; }));
+  app.post('/equipa/aulas/:id/todos', staff, (req, res) => attempt(res, `/equipa/aulas/${Number(req.params.id)}`, () => {
+    const n = L.markAll(Number(req.params.id), req.user);
+    return n === 1 ? '1 presença registada.' : `${n} presenças registadas.`;
+  }));
+  app.post('/equipa/aulas/:id/cancelar', staff, (req, res) => attempt(res, '/equipa', () => {
+    const n = L.cancelClass(Number(req.params.id), req.user, req.body.seguintes === '1');
+    return n === 1 ? 'Aula cancelada.' : `${n} aulas canceladas.`;
+  }));
+  app.post('/equipa/marcacoes/:id/:action', staff, (req, res) => {
+    const b = L.one('SELECT class_id FROM bookings WHERE id=?', Number(req.params.id));
+    attempt(res, b ? `/equipa/aulas/${b.class_id}` : '/equipa', () => { L.staffAction(Number(req.params.id), req.user, req.params.action); return 'Guardado.'; });
+  });
+  app.get('/equipa/alunos', staff, (req, res) => {
+    const q = String(req.query.q || '').trim().slice(0, 80);
+    // Procura sem distinguir maiúsculas nem acentos.
+    const plain = (x) => x.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+    const students = L.all(`SELECT * FROM users WHERE role='aluno' AND deleted=0`)
+      .filter((u) => [u.name, u.email, u.phone].some((x) => plain(x).includes(plain(q))))
+      .sort((a, b) => a.name.localeCompare(b.name, 'pt')).map((u) => ({ ...u, ...stats(u.id) }));
+    res.page('Alunos', E.studentsPage({ students, q }));
+  });
+  const studentView = (req, res, link) => {
+    const x = L.one(`SELECT * FROM users WHERE id=? AND role='aluno' AND deleted=0`, Number(req.params.id));
+    if (!x) return res.page('Aluno não encontrado', V.messagePage('Aluno não encontrado', 'Esta conta não existe ou foi apagada.'), 404);
+    const st = stats(x.id);
+    res.page(x.name, E.studentPage({ x, s: L.settings(), plans: L.all(PLANS), passes: L.passes('p.user_id=?', x.id), link: link?.(x), admin: req.user.role === 'admin', done: st.total, month: st.month, missed: st.missed,
+      list: L.all(`SELECT c.*, b.*, u.name instructor FROM bookings b JOIN classes c ON c.id=b.class_id JOIN users u ON u.id=c.instructor_id
+        WHERE b.user_id=? AND b.status<>'recusada' ORDER BY c.starts DESC LIMIT 60`, x.id) }));
+  };
+  const origin = (req) => process.env.APP_URL || process.env.RAILWAY_PUBLIC_DOMAIN ? appUrl() : `${req.protocol}://${req.headers.host}`;
+  app.get('/equipa/alunos/:id', staff, (req, res) => studentView(req, res));
+  app.post('/equipa/alunos/:id/link', admin, (req, res) => studentView(req, res, (x) => origin(req) + resetToken(x.id, 864e5)));
+
+  // ---------- Packs (administração) ----------
+  const packsView = (req, res, v, flash) => {
+    const soon = addDays(today(), 7), live = L.passes(`p.status='ativo' AND p.ends>=? AND u.deleted=0`, today());
+    // Quem já tem outro igual a seguir não aparece em "A acabar".
+    const renewed = (p) => live.some((o) => o.user_id === p.user_id && o.plan_id === p.plan_id && o.id !== p.id && (o.ends > p.ends || (o.ends === p.ends && o.id > p.id)));
+    res.page('Packs', K.packsAdminPage({ v, s: L.settings(), money: L.money(), active: live.filter((p) => p.state === 'ativo').length,
+      plans: L.all('SELECT *, EXISTS (SELECT 1 FROM passes WHERE plan_id=plans.id) sold FROM plans ORDER BY active DESC, kind DESC, price'), requests: L.passes(`p.status='pedido'`).reverse(),
+      unpaid: L.passes(`p.status='ativo' AND p.paid_on IS NULL AND p.price>0`), ending: live.filter((p) => (p.ends <= soon || p.state === 'gasto') && !renewed(p)).reverse() }), flash ? 400 : 200, flash);
+  };
+  const period = ({ from, ends, n }) => `Ativo de ${fmtDate(from)} a ${fmtDate(ends)}.${n ? ` Foram descontadas ${n === 1 ? '1 aula já marcada' : `${n} aulas já marcadas`}.` : ''}`;
+  app.get('/admin/packs', admin, (req, res) => packsView(req, res));
+  app.post('/admin/packs/planos', admin, (req, res) => {
+    try { L.savePlan(req.body); res.go('/admin/packs', 'Criado. Já está à venda.'); } catch (e) { packsView(req, res, req.body, back(e)); }
+  });
+  app.post('/admin/packs/regras', admin, (req, res) => attempt(res, '/admin/packs', () => { L.saveRules(req.body); return 'Regras guardadas.'; }));
+  app.post('/admin/packs/planos/:id', admin, (req, res) => attempt(res, '/admin/packs', () => { L.savePlan(req.body, Number(req.params.id)); return 'Alterações guardadas.'; }));
+  app.post('/admin/packs/planos/:id/:action', admin, (req, res) => attempt(res, '/admin/packs', () => {
+    L.planAction(Number(req.params.id), req.params.action);
+    return { vender: 'Voltou a estar à venda.', parar: 'Deixou de estar à venda. Quem já tem continua a usar.', apagar: 'Apagado.' }[req.params.action];
+  }));
+  app.post('/admin/packs/:id/:action', admin, (req, res) => {
+    const id = Number(req.params.id), b = req.body, a = req.params.action;
+    const owner = L.one('SELECT user_id FROM passes WHERE id=?', id)?.user_id;
+    attempt(res, ['editar', 'anular'].includes(a) || (a === 'pagar' && !b.method) ? `/equipa/alunos/${owner || 0}` : '/admin/packs', () => {
+      if (a === 'aceitar') return period(L.accept(id, { method: b.method }));
+      if (a === 'recusar') { L.refuse(id); return 'Pedido recusado.'; }
+      if (a === 'pagar') { L.payPass(id, b.method); return b.method ? 'Pagamento registado.' : 'Registo de pagamento anulado.'; }
+      if (a === 'editar') { L.editPass(id, b); return 'Alterações guardadas.'; }
+      if (a !== 'anular') throw new UserError('Ação desconhecida.');
+      const n = L.voidPass(id);
+      return `Pack anulado.${n ? ` ${n === 1 ? '1 aula marcada fica' : `${n} aulas marcadas ficam`} sem pack.` : ''}`;
+    });
+  });
+  app.post('/equipa/alunos/:id/packs', admin, (req, res) => attempt(res, `/equipa/alunos/${Number(req.params.id)}`, () => period(L.sell(Number(req.params.id), req.body.plan_id, req.body))));
+
+  const adminView = (req, res, links) => res.page('Definições', E.adminPage({ s: L.settings(), links, about: { version, updates: updates() },
+    team: L.all(`SELECT id,name,email,role FROM users WHERE role<>'aluno' ORDER BY name`) }));
+  app.get('/admin', admin, (req, res) => adminView(req, res));
+  app.post('/admin/professores/:id/link', admin, (req, res) => {
+    const x = L.one(`SELECT id FROM users WHERE id=? AND role='professor'`, Number(req.params.id));
+    if (!x) return res.go('/admin', 'Professor não encontrado.', false);
+    adminView(req, res, { [x.id]: origin(req) + resetToken(x.id, 864e5) });
+  });
+  app.post('/admin/definicoes', admin, (req, res) => attempt(res, '/admin', () => {
+    const b = req.body, h = Number(b.cancel_hours), text = (v, n) => String(v || '').trim().slice(0, n);
+    if (!Number.isInteger(h) || h < 0 || h > 168) throw new UserError('O prazo tem de estar entre 0 e 168 horas.');
+    if (!Object.hasOwn(THEMES, b.theme)) throw new UserError('Escolhe uma cor.');
+    if (text(b.contact_email, 120) && !validEmail(text(b.contact_email, 120))) throw new UserError('O email de contacto não é válido.');
+    if (text(b.nif, 9) && !/^\d{9}$/.test(text(b.nif, 9))) throw new UserError('O NIF tem de ter 9 algarismos.');
+    const values = { auto_confirm: b.auto_confirm ? 1 : 0, student_marks: b.student_marks ? 1 : 0, cancel_hours: h, theme: b.theme,
+      address: text(b.address, 160), phone: text(b.phone, 20), contact_email: text(b.contact_email, 120), legal_name: text(b.legal_name, 120), nif: text(b.nif, 9) };
+    for (const [k, v] of Object.entries(values)) L.run('INSERT INTO settings VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', k, String(v));
+    return 'Definições guardadas.';
+  }));
+  app.post('/admin/professores', admin, async (req, res) => {
+    try { await newUser(req.body, 'professor'); res.go('/admin', 'Professor adicionado.'); } catch (e) { res.go('/admin', back(e).text, false); }
+  });
+
+  app.use((req, res) => res.page('Página não encontrada', V.messagePage('Página não encontrada', 'O endereço não existe.'), 404));
+  app.use((err, req, res, next) => {
+    console.error(err);
+    if (res.headersSent) return next(err);
+    res.status(err.status || 500).send('Ocorreu um erro. Tenta de novo.');
+  });
+  return app;
+}

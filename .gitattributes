@@ -5,3 +5,4 @@
 *.png binary
 CLAUDE.md export-ignore
 *.pdf binary
+*.ico binary

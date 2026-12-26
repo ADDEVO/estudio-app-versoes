@@ -40,16 +40,66 @@ New-Item -ItemType Directory "$pasta\app\windows" -Force | Out-Null
 Copy-Item "$raiz\windows\abrir.bat" "$pasta\INSTALAR.bat"
 Copy-Item "$raiz\windows\INSTALAR.bat" "$pasta\app\windows"
 $marca = Join-Path $env:RUNNER_TEMP 'marca.txt'
-Set-Content "$pasta\app\windows\instalar.ps1" "Add-Content '$marca' 'abriu'"
+Set-Content "$pasta\app\windows\janelas.ps1" "Add-Content '$marca' 'abriu'"
 New-Item $marca -Force | Out-Null
-Start-Process cmd.exe -ArgumentList "/s /c `"`"$pasta\INSTALAR.bat`" < nul`"" -Wait -NoNewWindow
-Verificar 'o INSTALAR do zip abre o instalador' { @(Get-Content $marca).Count -eq 1 }
-# O pedido de permissão: corre o comando exato que está no ficheiro.
-$env:ESTE = "$pasta\app\windows\INSTALAR.bat"
-$pedido = [regex]::Match((Get-Content "$raiz\windows\INSTALAR.bat" -Raw), '-Command "(.+)"').Groups[1].Value
-Invoke-Expression $pedido
-for ($i = 0; $i -lt 20 -and @(Get-Content $marca).Count -lt 2; $i++) { Start-Sleep -Seconds 1 }
-Verificar 'abre com permissão a partir de uma pasta com parênteses' { @(Get-Content $marca).Count -eq 2 }
+Start-Process cmd.exe -ArgumentList "/s /c `"`"$pasta\INSTALAR.bat`" < nul`"" -NoNewWindow
+for ($i = 0; $i -lt 30 -and -not @(Get-Content $marca).Count; $i++) { Start-Sleep -Seconds 1 }
+Verificar 'o INSTALAR do zip abre as janelas, mesmo numa pasta com parênteses' { @(Get-Content $marca).Count -eq 1 }
+
+# Carrega nos botões e escreve nos campos das janelas verdadeiras, como uma pessoa.
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
+$capturas = Join-Path $raiz 'capturas'
+New-Item -ItemType Directory $capturas -Force | Out-Null
+function Achar($onde, $ambito, $nome, $tipo) {
+    $e = [Windows.Automation.AutomationElement]
+    $c = New-Object Windows.Automation.AndCondition((New-Object Windows.Automation.PropertyCondition($e::NameProperty, $nome)), (New-Object Windows.Automation.PropertyCondition($e::ControlTypeProperty, [Windows.Automation.ControlType]::$tipo)))
+    return $onde.FindFirst($ambito, $c)
+}
+function Fotografar($nome) {
+    $r = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $b = New-Object Drawing.Bitmap($r.Width, $r.Height)
+    $g = [Drawing.Graphics]::FromImage($b)
+    try { $g.CopyFromScreen($r.Location, [Drawing.Point]::Empty, $r.Size); $b.Save("$capturas\$nome.png")
+        # No repositório privado, a imagem só da janela vai também para o registo, para se ver sem descarregar o artefacto.
+        if ($env:GITHUB_REPOSITORY -notmatch 'versoes') {
+            if ($script:janela) { $q = $script:janela.Current.BoundingRectangle; $c = New-Object Drawing.Rectangle([int]$q.X, [int]$q.Y, [int]$q.Width, [int]$q.Height); $c.Intersect($r) } else { $c = $r }
+            $m = New-Object IO.MemoryStream
+            $b.Clone($c, $b.PixelFormat).Save($m, [Drawing.Imaging.ImageFormat]::Png)
+            Write-Host "IMAGEM $nome $([Convert]::ToBase64String($m.ToArray()))"
+        }
+    } catch { Write-Host "Sem imagem: $_" }
+    $g.Dispose(); $b.Dispose()
+}
+function EsperarJanela($titulo) {
+    for ($i = 0; $i -lt 60; $i++) {
+        $script:janela = Achar ([Windows.Automation.AutomationElement]::RootElement) 'Children' $titulo 'Window'
+        if ($script:janela) { return }
+        Start-Sleep -Seconds 1
+    }
+    Fotografar 'falha'
+    foreach ($w in [Windows.Automation.AutomationElement]::RootElement.FindAll('Children', [Windows.Automation.Condition]::TrueCondition)) {
+        Write-Host "Janela aberta: $($w.Current.Name)"
+        if ($w.Current.Name -eq 'App de marcações') { $w.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { Write-Host "   $($_.Current.Name)" } }
+    }
+    throw "A janela '$titulo' não apareceu."
+}
+function Esperar($nome, $tipo = 'Text', $segundos = 15) {
+    for ($i = 0; $i -lt $segundos * 2; $i++) {
+        $x = Achar $script:janela 'Descendants' $nome $tipo
+        if ($x) { return $x }
+        Start-Sleep -Milliseconds 500
+    }
+    Fotografar 'falha'
+    $textos = $script:janela.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name }
+    throw "Não apareceu '$nome'. Na janela: $($textos -join ' | ')"
+}
+function Carregar($nome) { (Esperar $nome 'Button').GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep -Milliseconds 500 }
+function Escrever($nome, $texto) { (Esperar $nome 'Edit').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($texto) }
+function AbrirInstalador { Start-Process powershell.exe -WindowStyle Hidden -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$raiz\windows\janelas.ps1`" -Versoes $versoes"; EsperarJanela 'Instalar a app de marcações' }
+function Concluir {
+    (Esperar 'Abrir a app agora' 'CheckBox').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+    Carregar 'Concluir'
+}
 
 # Faz de sítio das versões na internet. Começa vazio, como quando não há ligação.
 $sitio = Join-Path $env:RUNNER_TEMP 'sitio'
@@ -79,9 +129,28 @@ function Noite {
 
 Write-Host '##### INSTALAR'
 . "$raiz\windows\instalar.ps1" -Origem $raiz -Versoes $versoes
-$script:respostas = New-Object Collections.Queue (, @("Estúdio d'Ação", 'teste@example.com'))
-$script:segredos = New-Object Collections.Queue (, @('segredo-de-teste', 'segredo-de-teste'))
-Principal
+AbrirInstalador
+Esperar 'Instalar a app de marcações' | Out-Null
+Fotografar '1-boas-vindas'
+Carregar 'Seguinte'
+Carregar 'Seguinte'
+Verificar 'pede o nome antes de avançar' { Esperar 'Escreve o nome do estúdio.' }
+Escrever 'Nome do estúdio' "Estúdio d'Ação"
+Fotografar '2-estudio'
+Carregar 'Seguinte'
+Escrever 'O teu email' 'teste@example.com'
+Escrever 'Palavra-passe (pelo menos 8 caracteres)' 'segredo-de-teste'
+Escrever 'Repete a palavra-passe' 'outra-coisa'
+Carregar 'Instalar'
+Verificar 'avisa quando as palavras-passe não são iguais' { Esperar 'As duas palavras-passe não são iguais.' }
+Escrever 'Repete a palavra-passe' 'segredo-de-teste'
+Fotografar '3-conta'
+Carregar 'Instalar'
+Start-Sleep -Seconds 12
+Fotografar '4-a-instalar'
+Esperar 'Pronto' 'Text' 400 | Out-Null
+Fotografar '5-pronto'
+Concluir
 Verificar 'entra com a conta de administração' { Entrar }
 Verificar 'nome com acentos e plica' { (Invoke-WebRequest "http://127.0.0.1:$((Get-Content "$base\bin\porta.txt").Trim())/" -UseBasicParsing).RawContentStream.ToArray() | ForEach-Object -Begin { $b = New-Object Collections.Generic.List[byte] } -Process { $b.Add($_) } -End { [Text.Encoding]::UTF8.GetString($b.ToArray()) -match 'Estúdio d&#39;Ação' } }
 Verificar 'corre com a conta LOCAL SERVICE' { (Invoke-CimMethod (ProcessoDaApp | Select-Object -First 1) -MethodName GetOwnerSid).Sid -eq 'S-1-5-19' }
@@ -95,11 +164,43 @@ Verificar 'tarefa sem limite de tempo, com arranque automático e repetição' {
     $x = [xml](Export-ScheduledTask -TaskName 'EstudioApp')
     $x.Task.Settings.ExecutionTimeLimit -eq 'PT0S' -and $x.Task.Triggers.BootTrigger -ne $null -and $x.Task.Triggers.TimeTrigger.Repetition.Interval -eq 'PT5M' -and -not $x.Task.Triggers.TimeTrigger.Repetition.Duration
 }
-Verificar 'atalhos no ambiente de trabalho' { $d = [Environment]::GetFolderPath('CommonDesktopDirectory'); (Test-Path "$d\App de marcacoes.url") -and (Test-Path "$d\Testar no telemovel.bat") -and (Test-Path "$d\Configurar a app.bat") }
+Verificar 'atalhos no ambiente de trabalho' { $d = [Environment]::GetFolderPath('CommonDesktopDirectory'); (Test-Path "$d\App de marcacoes.url") -and (Test-Path "$d\Testar no telemovel.bat") -and (Test-Path "$d\Configurar a app.lnk") }
 Verificar 'cloudflared instalado' { & "$base\bin\cloudflared.exe" --version | Out-Host; $LASTEXITCODE -eq 0 }
 
 Write-Host '##### CONFIGURAR'
 function Pagina { $r = Invoke-WebRequest "http://127.0.0.1:$((Get-Content "$base\bin\porta.txt").Trim())/" -UseBasicParsing; [Text.Encoding]::UTF8.GetString($r.RawContentStream.ToArray()) }
+Invoke-Item (Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) 'Configurar a app.lnk')
+EsperarJanela 'Configurar a app de marcações'
+Esperar 'Configurar a app' | Out-Null
+Fotografar '6-configurar'
+Carregar 'Mudar: Nome do estúdio'
+Escrever 'Nome do estúdio' 'Estúdio da Janela'
+Carregar 'Guardar'
+Esperar 'Guardado' 'Text' 90 | Out-Null
+Verificar 'a janela muda o nome do estúdio' { (Pagina) -match 'Estúdio da Janela' }
+Carregar 'Voltar ao início'
+Carregar 'Mudar: Palavra-passe da administração'
+Escrever 'Palavra-passe nova (pelo menos 8 caracteres)' 'palavra-da-janela'
+Escrever 'Repete a palavra-passe' 'palavra-da-janela'
+Fotografar '7-palavra-passe'
+Carregar 'Guardar'
+Esperar 'Guardado' 'Text' 60 | Out-Null
+Verificar 'a janela muda a palavra-passe da administração' { Recusado }
+Carregar 'Voltar ao início'
+foreach ($p in 'Email da app', 'Endereço na internet', 'Cópias noutra pasta', 'Recuperar uma cópia', 'SMS') {
+    Carregar "Mudar: $p"
+    Esperar $p | Out-Null
+    Fotografar "8-$($p -replace '\W', '-')"
+    Carregar 'Voltar'
+}
+Carregar 'Mudar: Email da app'
+Escrever 'Endereço do Gmail' 'conta.de.teste.inexistente@gmail.com'
+Escrever 'Palavra-passe de aplicação (16 letras)' 'abcdabcdabcdabcd'
+Carregar 'Guardar'
+Verificar 'a janela explica quando o Gmail recusa' { Esperar 'Não ficou guardado' 'Text' 60 }
+Fotografar '9-recusado'
+Carregar 'Fechar'
+Menu @('7', '') @('segredo-de-teste', 'segredo-de-teste')
 Verificar 'o ficheiro instalado abre o menu' { $t = cmd /c "echo.| powershell -NoProfile -ExecutionPolicy Bypass -File `"$base\bin\instalar.ps1`" -Configurar" | Out-String; $LASTEXITCODE -eq 0 -and $t -match 'O que queres configurar' }
 Menu '1', 'Estúdio Novo'
 Verificar 'muda o nome do estúdio' { (Pagina) -match 'Estúdio Novo' -and (Entrar) }
@@ -145,8 +246,14 @@ Verificar 'limpeza das cópias com mais de 90 dias' {
 
 Write-Host '##### ATUALIZAR'
 $antes = (ProcessoDaApp).ProcessId
-$script:respostas = New-Object Collections.Queue   # atualizar não pode perguntar nada
-Principal
+AbrirInstalador
+Esperar 'Atualizar a app de marcações' | Out-Null
+Fotografar '10-atualizar'
+Carregar 'Atualizar'
+Esperar 'Pronto' 'Text' 400 | Out-Null
+Fotografar '11-atualizada'
+Concluir
+$script:respostas = New-Object Collections.Queue   # daqui para a frente, atualizar não pode perguntar nada
 Verificar 'atualizou sem perguntas e manteve os dados' { (Entrar) -and (Pagina) -match 'Estúdio Novo' -and (ProcessoDaApp).ProcessId -ne $antes -and -not (Test-Path "$base\app.velho") }
 Menu '4', 'nao'
 Verificar 'desligou a cópia externa' { -not (Get-ScheduledTask -TaskName 'EstudioApp - Copias' -ErrorAction SilentlyContinue) }

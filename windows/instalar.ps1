@@ -1,6 +1,6 @@
 ﻿#Requires -Version 5.1
 # Instala, atualiza ou reconfigura a app neste computador.
-# Correr através de INSTALAR.bat ou de "Configurar a app", que pedem permissão de administrador.
+# As janelas estão em janelas.ps1, que corre as funções daqui. Também funciona sozinho, com perguntas escritas.
 param(
     [string]$Base = (Join-Path $env:ProgramData 'EstudioApp'),
     [string]$Origem = (Split-Path -Parent $PSScriptRoot),
@@ -21,6 +21,7 @@ $script:Node = [IO.Path]::GetFullPath((Join-Path $Base "runtime-$NodeVersao/node
 $script:Novo = Join-Path $Base 'app.novo'
 
 function Titulo($t) { Write-Host "`n== $t" -ForegroundColor Cyan }
+function Passo($quanto, $t) { Titulo $t }   # as janelas usam o número (0 a 100) na barra de progresso
 function Nota($t) { Write-Host "   $t" }
 function Aviso($t) { Write-Host "   ATENÇÃO: $t" -ForegroundColor Yellow }
 
@@ -264,7 +265,7 @@ function EscolherVersao {
             DescarregarVersao $v
             return
         }
-    } catch { Nota 'Não consegui ver se há uma versão mais recente. A app volta a tentar esta noite.' }
+    } catch { Nota 'Não consegui ver se há uma versão mais recente. Fica a deste instalador.' }
     if ($instalada -gt $doZip) {
         Nota 'A versão instalada é mais recente do que a deste zip. Fica a instalada.'
         Remove-Item $script:Novo -Recurse -Force
@@ -345,7 +346,7 @@ function InstalarAtualizacoes {
     $antiga = Get-ScheduledTask -TaskName $TarefaAtualizar -ErrorAction SilentlyContinue
     $desligada = $antiga -and -not $antiga.Settings.Enabled
     $copia = Join-Path $Base 'bin/instalar.ps1'
-    Copy-Item (Join-Path $Origem 'windows/instalar.ps1') $copia -Force
+    foreach ($f in 'instalar.ps1', 'janelas.ps1', 'app.ico') { Copy-Item (Join-Path $Origem "windows/$f") (Join-Path $Base 'bin') -Force }
     $acao = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$([IO.Path]::GetFullPath($copia))`" -Atualizar"
     # Também ao ligar o computador, para reparar uma atualização interrompida por falta de luz.
     $aoLigar = New-ScheduledTaskTrigger -AtStartup
@@ -615,6 +616,26 @@ function MudarPalavraPasse {
         if ($c -ne 0) { throw 'Ficou a palavra-passe que estava.' }
     } finally { Pop-Location }
 }
+function Mudar($r, $cfg) {
+    switch ($r) {
+        '1' { MudarNome $cfg }
+        '2' { MudarEndereco $cfg }
+        '3' { MudarEmail $cfg }
+        '4' { CopiasForaDoDisco }
+        '5' { RecuperarCopia $cfg }
+        '6' { MudarSms $cfg }
+        '7' { MudarPalavraPasse }
+        default { Aviso 'Escreve um número de 1 a 7.' }
+    }
+}
+# Usada pelas janelas: uma mudança de cada vez.
+function UmaMudanca($r) {
+    $trinco = Trancar
+    try {
+        Reparar
+        Mudar $r (LerEnv (Join-Path $Base '.env'))
+    } finally { $trinco.Dispose() }
+}
 function MenuConfigurar {
     if (-not (Test-Path (Join-Path $Base 'app'))) { throw 'A app ainda não está instalada. Corre primeiro o INSTALAR.' }
     $trinco = Trancar
@@ -634,19 +655,24 @@ function MenuConfigurar {
             $r = Perguntar 'Escreve o número (Enter para fechar)' ''
             if (-not $r) { return }
             try {
-                switch ($r) {
-                    '1' { MudarNome $cfg }
-                    '2' { MudarEndereco $cfg }
-                    '3' { MudarEmail $cfg }
-                    '4' { CopiasForaDoDisco }
-                    '5' { RecuperarCopia $cfg }
-                    '6' { MudarSms $cfg }
-                    '7' { MudarPalavraPasse }
-                    default { Aviso 'Escreve um número de 1 a 7.' }
-                }
+                Mudar $r $cfg
             } catch { Aviso $_.Exception.Message }
         }
     } finally { $trinco.Dispose() }
+}
+
+# Abre as janelas de configuração já com o pedido de permissão do Windows, sem nenhuma janela preta.
+function AtalhoConfigurar($ficheiro) {
+    $a = (New-Object -ComObject WScript.Shell).CreateShortcut($ficheiro)
+    $a.TargetPath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $a.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$(Join-Path $Base 'bin\janelas.ps1')`" -Configurar"
+    $a.IconLocation = "$(Join-Path $Base 'bin\app.ico'),0"
+    $a.WindowStyle = 7   # minimizada
+    $a.Save()
+    # O objeto do Windows não sabe marcar "Executar como administrador": é este bit no ficheiro.
+    $b = [IO.File]::ReadAllBytes($ficheiro)
+    $b[0x15] = $b[0x15] -bor 0x20
+    [IO.File]::WriteAllBytes($ficheiro, $b)
 }
 
 function Principal {
@@ -659,12 +685,14 @@ function Instalar {
     $ficheiroEnv = Join-Path $Base '.env'
 
     # Até TrocarVersao, uma app já instalada continua ligada: podes fechar a janela sem estragar nada.
-    Titulo "A preparar a app em $Base"
+    Passo 5 'A preparar o computador...'
     PrepararPastas
     $script:Trinco = Trancar
     try { Reparar } catch { Nota $_.Exception.Message }
     if (Test-Path (Join-Path $Base 'falhou.txt')) { Remove-Item (Join-Path $Base 'falhou.txt') }
+    Passo 35 'A descarregar o que a app precisa...'
     InstalarNode
+    Passo 55 'A preparar a app...'
     PrepararCodigo
 
     $cfg = LerEnv $ficheiroEnv
@@ -675,8 +703,9 @@ function Instalar {
     Push-Location $Base
     try { CriarAdministracao } finally { Pop-Location }
 
-    Titulo 'A arrancar a app'
+    Passo 65 'A ver se há uma versão mais recente...'
     EscolherVersao
+    Passo 85 'A ligar a app...'
     TrocarVersao $cfg
     InstalarAtualizacoes
     if ((Get-ScheduledTask -TaskName $TarefaAtualizar).Settings.Enabled) { Nota 'A app está a funcionar. A partir de agora atualiza-se sozinha durante a noite.' }
@@ -687,11 +716,14 @@ function Instalar {
     & powercfg.exe /change hibernate-timeout-ac 0
     $ambiente = [Environment]::GetFolderPath('CommonDesktopDirectory')
     if ($ambiente) {
-        [IO.File]::WriteAllText((Join-Path $ambiente 'App de marcacoes.url'), "[InternetShortcut]`r`nURL=http://localhost:$porta/`r`n")
+        [IO.File]::WriteAllText((Join-Path $ambiente 'App de marcacoes.url'), "[InternetShortcut]`r`nURL=http://localhost:$porta/`r`nIconFile=$(Join-Path $Base 'bin\app.ico')`r`nIconIndex=0`r`n")
         Copy-Item (Join-Path $Origem 'windows/ENDERECO-DE-TESTE.bat') (Join-Path $ambiente 'Testar no telemovel.bat') -Force
-        Copy-Item (Join-Path $Origem 'windows/CONFIGURAR.bat') (Join-Path $ambiente 'Configurar a app.bat') -Force
+        AtalhoConfigurar (Join-Path $ambiente 'Configurar a app.lnk')
+        $antigo = Join-Path $ambiente 'Configurar a app.bat'   # até à versão 5 era uma janela de texto
+        if (Test-Path $antigo) { Remove-Item $antigo -Force }
     }
 
+    Passo 99 'A acabar...'
     # A app já funciona: um problema aqui não deve parecer uma instalação falhada.
     try { InstalarCloudflared } catch { Aviso "O cloudflared não ficou pronto: $($_.Exception.Message)" }
 

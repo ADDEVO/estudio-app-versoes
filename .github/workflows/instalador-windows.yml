@@ -36,6 +36,9 @@ jobs:
       - name: Instalar, atualizar e repor
         shell: powershell
         run: ./test/instalador.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: capturas, path: capturas, if-no-files-found: ignore }
   publicar:
     needs: instalar
     if: github.event_name == 'push' && github.repository == 'ADDEVO/estudio-app-versoes'

@@ -4,8 +4,8 @@
    - Clica com o botão direito no zip e escolhe "Extrair tudo".
    - Na pasta que aparecer, faz duplo clique em INSTALAR.
    - Se o Windows mostrar um aviso azul: "Mais informações", "Executar mesmo assim".
-   - Aceita o pedido de permissão. Só pergunta o nome do estúdio e o email e a palavra-passe
-     com que vais entrar na app.
+   - Aceita o pedido de permissão e segue as janelas, com "Seguinte". Só pedem o nome do estúdio
+     e o email e a palavra-passe com que vais entrar na app.
    No fim, abre "App de marcacoes" no ambiente de trabalho.
    O resto (endereço, email e cópias) faz-se depois, em "Configurar a app", no ambiente de trabalho.
 
@@ -19,29 +19,30 @@
       Se o domínio já tem site ou email, confirma antes que a Cloudflare copiou todos os registos DNS.
    b) Em Networking > Tunnels, carrega em "Create a tunnel", dá-lhe um nome e escolhe Windows.
       Copia o comando que aparece. Não o partilhes com ninguém.
-   c) No ambiente de trabalho, abre "Configurar a app" e escolhe 2. Escreve o endereço (por exemplo
+   c) No ambiente de trabalho, abre "Configurar a app" e escolhe "Endereço na internet". Escreve o endereço (por exemplo
       https://marcacoes.oteuestudio.pt) e cola o comando quando ele o pedir.
    d) Na Cloudflare, abre o túnel, "Routes" > "Add route" > "Published application".
       Escolhe o subdomínio e o domínio, e em "Service URL" escreve http://localhost:3080
 
 4. EMAIL
    Cria uma palavra-passe de aplicação em https://myaccount.google.com/apppasswords
-   (a conta Google precisa da verificação em dois passos). Depois abre "Configurar a app" e escolhe 3.
+   (a conta Google precisa da verificação em dois passos). Depois abre "Configurar a app" e escolhe
+   "Email da app".
    Pode não estar disponível em contas Google de empresa.
 
    Sem email configurado, a app funciona, mas não envia avisos nem lembretes. Se alguém se
    esquecer da palavra-passe, a administração cria um link na página do aluno. Se fores tu a
-   esquecer-te da tua, abre "Configurar a app", opção 7: mostra o teu email e deixa-te escolher outra.
+   esquecer-te da tua, abre "Configurar a app" e escolhe "Palavra-passe da administração".
 
    SMS: para lembrar os alunos por SMS, 24 horas antes da aula, cria uma conta em https://www.twilio.com,
-   carrega saldo e abre "Configurar a app", opção 6. Cada SMS é pago à Twilio. Uma conta de
+   carrega saldo e abre "Configurar a app", em "SMS". Cada SMS é pago à Twilio. Uma conta de
    experiência não chega: não aceita o nome do estúdio como remetente.
 
 5. CÓPIAS DE SEGURANÇA
-   A app faz uma por dia e guarda 30 dias. Em "Configurar a app", opção 4, indica uma pasta do
+   A app faz uma por dia e guarda 30 dias. Em "Configurar a app", em "Cópias noutra pasta", indica uma pasta do
    OneDrive ou do Google Drive, para haver uma cópia fora deste computador. Aí ficam até 90 dias.
    As cópias têm dados pessoais dos alunos: não uses uma pasta partilhada com outras pessoas.
-   Para recuperar uma cópia, neste ou noutro computador: "Configurar a app", opção 5.
+   Para recuperar uma cópia, neste ou noutro computador: "Configurar a app", "Recuperar uma cópia".
 
 6. ATUALIZAÇÕES
    A app atualiza-se sozinha durante a noite (às 4h10). Os dados mantêm-se. Se a versão nova não

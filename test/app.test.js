@@ -159,10 +159,10 @@ test('uma base de dados da primeira versão é atualizada sem perder nada', () =
   openDb(file).close();
   const db = openDb(file), L = makeLogic(db, () => {});
   assert.equal(L.settings().cancelHours, 6);
-  assert.equal(L.settings().theme, 'core');
+  assert.equal(L.settings().theme, 'leve');
   assert.deepEqual({ ...L.one('SELECT u.name, u.reminders, u.deleted, c.title, b.reminded FROM bookings b JOIN users u ON u.id=b.user_id JOIN classes c ON c.id=b.class_id') }, { name: 'Ana', reminders: 1, deleted: 0, title: '', reminded: 0 });
-  // Vinda da versão 7 ou 8: o visual Leve passa a Core, mas outra cor escolhida pelo estúdio fica. Só acontece uma vez.
-  for (const [before, visual, after] of [['leve', '7', 'core'], ['terra', '7', 'terra'], ['terra', '9', 'terra']]) {
+  // Vinda da versão 9: o visual Core volta a Leve, mas outra cor escolhida pelo estúdio fica. Só acontece uma vez.
+  for (const [before, visual, after] of [['core', '9', 'leve'], ['leve', '7', 'leve'], ['terra', '9', 'terra'], ['terra', '10', 'terra']]) {
     db.exec(`UPDATE settings SET value='${before}' WHERE key='theme'; UPDATE settings SET value='${visual}' WHERE key='visual'`);
     openDb(file).close();
     assert.equal(L.settings().theme, after);

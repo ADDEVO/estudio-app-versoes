@@ -1,11 +1,11 @@
 import { ROLES, kind } from './logic.js';
-import { avatar, brand, calendar, check, field, hidden, html, icon, num, parts, post, pwNew, rings, studio } from './ui.js';
+import { avatar, brand, calendar, check, fan, field, hidden, html, icon, num, parts, post, pwNew, studio } from './ui.js';
 import { myPlan, passCard, passNote } from './views-packs.js';
 import { offerCard, usualCard, weekCard } from './views-ritmo.js';
 import { fmtDate, fmtDay, hour, minutes, now, today } from './time.js';
 
 // ---------- Entrada ----------
-const gate = (title, intro, body) => html`<div class="porta"><section class="capa">${rings(['apagado', 'pilates', 'treino', 'fisio'])}<p class="marca">${brand(true)}</p>
+const gate = (title, intro, body) => html`<div class="porta"><section class="capa">${fan(['escuro', 'treino', 'pilates', 'ceu', 'claro'])}<p class="marca">${brand(true)}</p>
 <p class="frase">Pilates e treino personalizado, em grupo ou individual.</p></section><section class="auth"><h1>${title}</h1>${intro && html`<p>${intro}</p>`}${body}</section></div>`;
 
 export const loginPage = (v = {}) => gate('Entrar', '', html`<form class="form" method="post" action="/entrar">
@@ -96,9 +96,9 @@ const mineRow = (b, extra = '') => html`<div class="aula"><a class="alvo" href="
 
 export function homePage({ user, next, open, rhythm, s, passes, offer, kinds }) {
   return html`<h1>Olá, ${user.name.split(' ')[0]}</h1><div class="inicio">
-${next ? html`<a class="proxima" href="/aulas/${next.class_id}">${rings(['treino', 'pilates', 'fisio'])}<span class="rot">${next.starts.startsWith(today()) ? 'Hoje' : 'A tua próxima aula'}</span>
+${next ? html`<a class="proxima" href="/aulas/${next.class_id}">${fan(['treino', 'pilates', 'ceu'])}<span class="rot">${next.starts.startsWith(today()) ? 'Hoje' : 'A tua próxima aula'}</span>
 <span class="g">${hour(next.starts)}</span><b>${fmtDay(next.starts)}</b><span>${name(next)} com ${next.instructor}</span>${next.status !== 'confirmada' && html`<span class="estado espera">Por confirmar</span>`}</a>`
-    : html`<section class="proxima">${rings(['treino', 'pilates', 'fisio'])}<span class="rot">Sem aulas marcadas</span><b>Quando é o próximo treino?</b><a class="btn branco" href="/horario">Ver calendário</a></section>`}
+    : html`<section class="proxima">${fan(['treino', 'pilates', 'ceu'])}<span class="rot">Sem aulas marcadas</span><b>Quando é o próximo treino?</b><a class="btn branco" href="/horario">Ver calendário</a></section>`}
 ${weekCard(rhythm)}
 ${kinds.length > 1 && html`<section class="abertas"><h2>O que vais fazer a seguir?</h2><div class="servicos">${kinds.map(([m, how]) => html`<a class="servico ${m}" href="/horario?modalidade=${m}">${drawing(m)}<span><b>${m === 'pt' ? 'Treino' : 'Pilates'}</b>${how}</span></a>`)}</div></section>`}
 ${passes.length > 0 ? html`<section class="abertas"><header><h2>O teu plano</h2><a href="/packs">Ver tudo</a></header><div class="passes">${passes.map(passCard)}</div></section>`

@@ -3,7 +3,7 @@ export const fail = (m) => { throw new UserError(m); };
 
 export const MODALITY = { pilates: 'Pilates', pt: 'Treino personalizado' };
 export const FORMAT = { grupo: 'Grupo', individual: 'Individual' };
-export const THEMES = { core: 'Core', floresta: 'Floresta', petroleo: 'Petróleo', ameixa: 'Ameixa', terra: 'Terra', noite: 'Noite', rosa: 'Rosa' };
+export const THEMES = { leve: 'Leve', floresta: 'Floresta', petroleo: 'Petróleo', ameixa: 'Ameixa', terra: 'Terra', noite: 'Noite', rosa: 'Rosa' };
 export const ROLES = { aluno: 'Cliente', professor: 'Instrutor', admin: 'Administração' };
 export const METHODS = { dinheiro: 'Dinheiro', mbway: 'MB Way', transferencia: 'Transferência', multibanco: 'Multibanco' };
 

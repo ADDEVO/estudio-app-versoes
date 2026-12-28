@@ -1,5 +1,5 @@
 // O que dá vontade de voltar: a semana, as semanas seguidas, o horário habitual e o plano certo.
-import { goalRings, hidden, html, icon, post } from './ui.js';
+import { goalFan, hidden, html, icon, post } from './ui.js';
 import { aulas, covers, euro, terms } from './tipos.js';
 import { fmtDay } from './time.js';
 
@@ -9,11 +9,11 @@ const STATE = { feito: 'treino feito', marcado: 'aula marcada', '': 'sem aula' }
 
 export function weekCard(r) {
   const left = r.goal - r.done - r.booked;
-  const say = r.done >= r.goal ? 'Semana fechada: cumpriste o objetivo!'
+  const say = r.done >= r.goal ? 'Objetivo cumprido: abriste o leque todo!'
     : left <= 0 ? 'Já tens a semana toda marcada.'
       : !r.open ? (r.ahead ? `Na próxima semana já tens ${treinos(r.ahead)} à tua espera.` : 'Prepara já a próxima semana: escolhe um dia no calendário.')
-      : `${left === 1 ? 'Falta' : 'Faltam'}${r.booked ? ' marcar' : ''} ${left === 1 ? 'uma aula' : aulas(left)} para fechares a semana.`;
-  return html`<section class="ritmo ${r.done >= r.goal ? 'cumprido' : ''}" aria-label="A tua semana">${goalRings(r.done, r.goal)}
+      : `${left === 1 ? 'Falta marcar um treino' : `Faltam marcar ${left} treinos`} para abrires o leque.`;
+  return html`<section class="ritmo ${r.done >= r.goal ? 'cumprido' : ''}" aria-label="A tua semana">${goalFan(r.done, r.goal)}
 <div class="ritmo-semana"><h2>A tua semana</h2><p class="conta"><b>${r.done}</b> de ${treinos(r.goal)}</p>
 <ol class="passos">${r.days.map((d, i) => html`<li class="${d.state} ${d.today ? 'hoje' : ''}"><span class="oculto">${fmtDay(d.day)}: ${STATE[d.state]}</span><i aria-hidden="true">${d.state === 'feito' ? icon('certo') : LETTERS[i]}</i></li>`)}</ol>
 <p class="dizer">${say}</p>

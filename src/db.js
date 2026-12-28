@@ -57,7 +57,7 @@ export function openDb(path = dbPath()) {
     CREATE INDEX IF NOT EXISTS bookings_user ON bookings(user_id);
     CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     INSERT OR IGNORE INTO settings VALUES ('auto_confirm','1'), ('cancel_hours','12'), ('student_marks','0'),
-      ('theme','core'), ('address',''), ('phone',''), ('contact_email',''), ('legal_name',''), ('nif',''),
+      ('theme','leve'), ('address',''), ('phone',''), ('contact_email',''), ('legal_name',''), ('nif',''),
       ('require_pass','0'), ('no_show_charges','1');
     -- O que o estúdio vende. Preços em cêntimos; weekly vazio = sem limite por semana.
     CREATE TABLE IF NOT EXISTS plans (
@@ -121,12 +121,12 @@ export function openDb(path = dbPath()) {
     if (!db.prepare('SELECT 1 x FROM pragma_table_info(?) WHERE name=?').get(table, column))
       db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${def}`);
   };
-  // A marca Core (versão 9) entra uma só vez nas bases de dados que já existiam. Quem já tinha escolhido outra cor na versão 7 ou 8 fica com ela.
+  // O visual Leve entra uma só vez nas bases de dados que já existiam, também no lugar do Core da versão 9. Quem já tinha escolhido outra cor fica com ela.
   const visual = db.prepare(`SELECT value FROM settings WHERE key='visual'`).get()?.value;
-  if (visual !== '9') {
-    if (!visual) db.exec(`UPDATE settings SET value='core' WHERE key='theme'`);
-    db.exec(`UPDATE settings SET value='core' WHERE key='theme' AND value='leve';
-      INSERT INTO settings VALUES ('visual','9') ON CONFLICT(key) DO UPDATE SET value='9'`);
+  if (visual !== '10') {
+    if (!visual) db.exec(`UPDATE settings SET value='leve' WHERE key='theme'`);
+    db.exec(`UPDATE settings SET value='leve' WHERE key='theme' AND value='core';
+      INSERT INTO settings VALUES ('visual','10') ON CONFLICT(key) DO UPDATE SET value='10'`);
   }
   add('users', 'bio', `TEXT NOT NULL DEFAULT ''`);
   add('users', 'reminders', 'INTEGER NOT NULL DEFAULT 1');
